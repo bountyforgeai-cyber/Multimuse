@@ -93,3 +93,25 @@ object AccountRules {
 
     fun profileNameFor(accountId: String): String = "multimuse_$accountId"
 }
+
+/** Aturan murni Dashboard Task 002: grid kantor + status jujur dari data lokal. */
+object DashboardRules {
+    /** Kolom meja kantor mengikuti lebar layar; sempit tetap terbaca. */
+    fun columnsForWidthDp(widthDp: Int): Int = when {
+        widthDp < 340 -> 2
+        widthDp < 560 -> 3
+        else -> 4
+    }
+
+    /**
+     * Status akun HANYA dari data lokal nyata. Login tidak pernah diklaim
+     * aktif/terverifikasi karena aplikasi tidak memeriksa sesi Muse.ai.
+     */
+    fun statusLabel(lastOpenedAt: Long): String =
+        if (lastOpenedAt <= 0L) "Sesi belum pernah dibuka • login belum diverifikasi"
+        else "Terakhir dibuka sesi: ${formatTime(lastOpenedAt)} • login belum diverifikasi"
+
+    fun formatTime(epochMs: Long): String =
+        java.text.SimpleDateFormat("d MMM yyyy HH:mm", java.util.Locale("in", "ID"))
+            .format(java.util.Date(epochMs))
+}

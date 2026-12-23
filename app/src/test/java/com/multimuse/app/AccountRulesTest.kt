@@ -29,3 +29,29 @@ class AccountRulesTest {
         assertEquals("multimuse_bbb", b.webProfileName)
     }
 }
+
+class DashboardRulesTest {
+    @Test fun kolomGridResponsif() {
+        assertEquals(2, DashboardRules.columnsForWidthDp(320))
+        assertEquals(3, DashboardRules.columnsForWidthDp(360))
+        assertEquals(3, DashboardRules.columnsForWidthDp(412))
+        assertEquals(4, DashboardRules.columnsForWidthDp(800))
+    }
+
+    @Test fun statusJujurTanpaKlaimLogin() {
+        val belum = DashboardRules.statusLabel(0L)
+        assertEquals(true, belum.contains("belum pernah dibuka"))
+        assertEquals(true, belum.contains("belum diverifikasi"))
+        val sudah = DashboardRules.statusLabel(1_700_000_000_000L)
+        assertEquals(true, sudah.contains("Terakhir dibuka sesi"))
+        assertEquals(true, sudah.contains("belum diverifikasi"))
+        assertEquals(false, sudah.contains("online", ignoreCase = true))
+    }
+
+    @Test fun karakterTerikatAkunSendiri() {
+        val a = AccountEntity(id = "a", label = "A", characterIndex = 0)
+        val b = AccountEntity(id = "b", label = "B", characterIndex = 3)
+        assertEquals("Maho", PIXEL_CHARACTERS[a.characterIndex].name)
+        assertEquals("Bot", PIXEL_CHARACTERS[b.characterIndex].name)
+    }
+}

@@ -84,27 +84,40 @@ fun PixelCharacterView(characterIndex: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** Kantor virtual pixel: lantai, dinding, meja + monitor, karakter tiap akun di mejanya. */
+/** Backdrop kantor pixel: dinding, jendela, lis emas, lantai papan. */
 @Composable
-fun PixelOffice(accounts: List<AccountEntity>, modifier: Modifier = Modifier) {
+fun PixelOfficeBackdrop(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val u = size.width / 64f
-        drawRect(Color(0xFF1B2340), Offset(0f, 0f), Size(size.width, size.height * 0.55f)) // dinding
-        drawRect(Color(0xFF3E2F23), Offset(0f, size.height * 0.55f), Size(size.width, size.height * 0.45f)) // lantai
-        for (i in 0..7) drawRect(Color(0xFF2A3358), Offset(i * 8 * u, 2 * u), Size(6 * u, 8 * u)) // jendela
-        drawRect(Color(0xFFF5C542), Offset(2 * u, 2 * u), Size(size.width - 4 * u, u / 2)) // lis emas
-        val slots = maxOf(accounts.size, 1)
-        accounts.forEachIndexed { i, account ->
-            val deskX = (4 + i * (56f / slots)) * u
-            val deskY = size.height * 0.62f
-            drawRect(Color(0xFF6B4A2B), Offset(deskX, deskY), Size(10 * u, 2 * u)) // meja
-            drawRect(Color(0xFF111827), Offset(deskX + 3 * u, deskY - 6 * u), Size(5 * u, 4 * u)) // monitor
-            drawRect(Color(0xFF38BDF8), Offset(deskX + 3.5f * u, deskY - 5.5f * u), Size(4 * u, 3 * u))
-            val c = PIXEL_CHARACTERS[account.characterIndex.mod(PIXEL_CHARACTERS.size)]
-            drawPixelCharacter(c, Offset(deskX - 2 * u, deskY - 14 * u), u * 0.9f)
+        drawRect(Color(0xFF1B2340), Offset(0f, 0f), Size(size.width, size.height * 0.5f))
+        drawRect(Color(0xFF3E2F23), Offset(0f, size.height * 0.5f), Size(size.width, size.height * 0.5f))
+        for (i in 0..7) { // jendela + bingkai
+            drawRect(Color(0xFF0F172A), Offset(i * 8 * u + u / 2, 2 * u), Size(6 * u, 8 * u))
+            drawRect(Color(0xFF2A3358), Offset(i * 8 * u + u, 2.5f * u), Size(5 * u, 7 * u))
+            drawRect(Color(0xFFF5C542), Offset(i * 8 * u + 3 * u, 3 * u), Size(u / 2, u / 2))
         }
-        if (accounts.isEmpty()) {
-            drawPixelCharacter(PIXEL_CHARACTERS[0], Offset(size.width / 2 - 8 * u, size.height * 0.3f), u)
+        drawRect(Color(0xFFF5C542), Offset(0f, size.height * 0.5f - u / 2), Size(size.width, u / 2))
+        var y = size.height * 0.5f + 3 * u // garis papan lantai
+        while (y < size.height) {
+            drawRect(Color(0xFF2E2118), Offset(0f, y), Size(size.width, u / 3)); y += 4 * u
         }
+    }
+}
+
+/** Satu meja kantor: karakter chibi akun ini + monitor + meja kayu pixel. */
+@Composable
+fun PixelDesk(characterIndex: Int, modifier: Modifier = Modifier) {
+    val c = PIXEL_CHARACTERS[characterIndex.mod(PIXEL_CHARACTERS.size)]
+    Canvas(modifier) {
+        val u = size.width / 24f
+        drawPixelCharacter(c, Offset(4 * u, 1 * u), u) // karakter di belakang meja
+        drawRect(Color(0xFF111827), Offset(14 * u, 10 * u), Size(7 * u, 5 * u)) // monitor
+        drawRect(Color(0xFF38BDF8), Offset(14.7f * u, 10.7f * u), Size(5.6f * u, 3.6f * u))
+        drawRect(Color(0xFF0EA5E9), Offset(15.4f * u, 11.4f * u), Size(2 * u, u / 2))
+        drawRect(Color(0xFF6B4A2B), Offset(1 * u, 16 * u), Size(22 * u, 2.4f * u)) // meja
+        drawRect(Color(0xFF8A6238), Offset(1 * u, 16 * u), Size(22 * u, u / 2))
+        drawRect(Color(0xFF4A3220), Offset(2 * u, 18.4f * u), Size(2 * u, 3 * u))
+        drawRect(Color(0xFF4A3220), Offset(20 * u, 18.4f * u), Size(2 * u, 3 * u))
+        drawRect(Color(0xFFF5C542), Offset(9 * u, 14.6f * u), Size(4 * u, 1.2f * u)) // keyboard emas
     }
 }

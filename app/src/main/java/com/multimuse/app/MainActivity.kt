@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -56,6 +58,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -122,14 +128,62 @@ private fun Dashboard(
     var showAdd by remember { mutableStateOf(false) }
     var label by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var pendingDelete by remember { mutableStateOf<AccountEntity?>(null) }
+    val selected = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
 
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("MULTI MUSE", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Gold)
-            Text("Kantor virtual akun Muse kamu", color = Color(0xFFCBD5E1))
+            Text("Kantor virtual akun Muse kamu — ketuk karakter buat pilih akun",
+                color = Color(0xFFCBD5E1))
             Spacer(Modifier.height(8.dp))
-            PixelOffice(accounts, Modifier.fillMaxWidth().height(190.dp)
-                .border(2.dp, Gold).background(Panel))
+            // Kantor pixel interaktif: tiap akun satu meja + karakter chibi sendiri.
+            Box(Modifier.fillMaxWidth().border(2.dp, Gold).background(Panel)) {
+                PixelOfficeBackdrop(Modifier.matchParentSize())
+                if (accounts.isEmpty()) {
+                    Column(Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        PixelDesk(0, Modifier.size(96.dp))
+                        Text("Kantor masih kosong. Tambah akun pertama kamu.",
+                            color = Color(0xFFF5EFE0), textAlign = TextAlign.Center)
+                    }
+                } else BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
+                    val columns = DashboardRules.columnsForWidthDp(maxWidth.value.toInt())
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        accounts.chunked(columns).forEach { rowAccounts ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowAccounts.forEach { account ->
+                                    val isSelected = account.id == selected?.id
+                                    Column(
+                                        Modifier.weight(1f)
+                                            .border(if (isSelected) 3.dp else 1.dp,
+                                                if (isSelected) Gold else Color(0xFF475569))
+                                            .background(Color(0xCC10141F))
+                                            .clickable { onSelect(account.id) }
+                                            .semantics {
+                                                contentDescription =
+                                                    "Pilih akun ${account.label}, karakter " +
+                                                    PIXEL_CHARACTERS[account.characterIndex
+                                                        .mod(PIXEL_CHARACTERS.size)].name
+                                            }
+                                            .padding(4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        PixelDesk(account.characterIndex,
+                                            Modifier.fillMaxWidth().aspectRatio(1.15f))
+                                        Text(account.label, fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) Gold else Color(0xFFF5EFE0),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center)
+                                    }
+                                }
+                                repeat(columns - rowAccounts.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Button(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Add, null); Text(" Tambah Akun Muse")
@@ -140,31 +194,67 @@ private fun Dashboard(
                 fontSize = 12.sp, color = Color(0xFF94A3B8)
             )
         }
-        if (accounts.isEmpty()) item {
-            Text("Belum ada akun. Pencet Tambah Akun Muse buat mulai.", color = Color(0xFFCBD5E1))
+        // Panel detail akun terpilih: identitas + status dari data lokal nyata saja.
+        if (selected != null) item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                modifier = Modifier.fillMaxWidth().border(2.dp, Gold)) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PixelCharacterView(selected.characterIndex, Modifier.size(72.dp))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(selected.label, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("Karakter: " + PIXEL_CHARACTERS[selected.characterIndex
+                            .mod(PIXEL_CHARACTERS.size)].name, color = Gold, fontSize = 13.sp)
+                        Text(DashboardRules.statusLabel(selected.lastOpenedAt),
+                            fontSize = 12.sp, color = Color(0xFF94A3B8))
+                        Text("Akun dibuat: " + DashboardRules.formatTime(selected.createdAt),
+                            fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    }
+                }
+                Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onOpen(selected.id) }, Modifier.weight(1f)) {
+                        Text("Buka Sesi")
+                    }
+                    OutlinedButton(onClick = { pendingDelete = selected }) {
+                        Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
+                        Text(" Hapus", color = Color(0xFFF87171))
+                    }
+                }
+            }
         }
         items(accounts, key = { it.id }) { account ->
             Card(colors = CardDefaults.cardColors(containerColor = Panel),
                 modifier = Modifier.fillMaxWidth()
-                    .border(if (account.id == selectedId) 2.dp else 1.dp,
-                        if (account.id == selectedId) Gold else Color(0xFF334155))
+                    .border(if (account.id == selected?.id) 2.dp else 1.dp,
+                        if (account.id == selected?.id) Gold else Color(0xFF334155))
                     .clickable { onSelect(account.id) }) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PixelCharacterView(account.characterIndex, Modifier.size(64.dp))
+                    PixelCharacterView(account.characterIndex, Modifier.size(56.dp))
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(account.label, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text(PIXEL_CHARACTERS[account.characterIndex.mod(PIXEL_CHARACTERS.size)].name,
-                            color = Gold, fontSize = 13.sp)
-                        Text("Sesi terpisah • login sendiri", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                        Text(account.label, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(DashboardRules.statusLabel(account.lastOpenedAt),
+                            fontSize = 12.sp, color = Color(0xFF94A3B8))
                     }
                     OutlinedButton(onClick = { onOpen(account.id) }) { Text("Buka") }
-                    Icon(Icons.Filled.Delete, "Hapus akun",
-                        Modifier.size(28.dp).clickable {
-                            scope.launch { dao.deleteNotesFor(account.id); dao.deleteAccount(account.id) }
-                        }, tint = Color(0xFFF87171))
                 }
             }
         }
+    }
+
+    pendingDelete?.let { account ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Hapus akun ${account.label}?") },
+            text = { Text("Label akun dan catatan lokalnya dihapus dari aplikasi ini. " +
+                "Akun Muse.ai kamu sendiri tidak ikut terhapus.") },
+            confirmButton = {
+                Button(onClick = {
+                    scope.launch { dao.deleteNotesFor(account.id); dao.deleteAccount(account.id) }
+                    pendingDelete = null
+                }) { Text("Hapus") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Batal") } }
+        )
     }
 
     if (showAdd) AlertDialog(
