@@ -328,15 +328,104 @@ object BookmarkRules {
         if (!uri.scheme.equals("https", ignoreCase = true)) return null
         val host = uri.host?.lowercase() ?: return null
         if (host != "muse.ai" && !host.endsWith(".muse.ai")) return null
+        // Label host harus valid (tanpa underscore/titik ganda/titik akhir).
+        if (!host.split('.').all { it.matches(Regex("[a-z0-9]([a-z0-9-]*[a-z0-9])?")) }) {
+            return null
+        }
         if (uri.userInfo != null) return null
         if (uri.port != -1 && uri.port != 443) return null
-        val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
-        val lower = path.lowercase()
-        val loginMarkers = listOf("/login", "/signin", "/sign-in", "/auth", "/oauth")
-        if (loginMarkers.any { lower == it || lower.startsWith("$it/") || lower.startsWith("$it-") }) {
+        val rawPath = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
+        val path = normalizedPath(rawPath) ?: return null
+        val first = path.removePrefix("/").substringBefore('/')
+            .lowercase().trimEnd('.', '~')
+        val loginMarkers = listOf("login", "signin", "sign-in", "auth", "oauth")
+        if (loginMarkers.any {
+                first == it || first.startsWith("$it-") || first.startsWith("${it}_")
+            }) {
             return null
         }
         return "https://$host$path"
+    }
+
+    /**
+     * Normalisasi path sebelum disimpan (Task 006H Revision 1): tiap
+     * segmen di-percent-decode ketat lalu di-encode ulang kanonik,
+     * dot-segment (. / ..) diselesaikan, segmen kosong diruntuhkan.
+     * Ditolak (null): percent-encoding tidak valid, separator terenkode
+     * (%2f/%5c, termasuk double-encoding %252f), backslash, karakter
+     * kontrol/NUL, dan ';' (parameter path). Dengan begitu variasi
+     * login/auth tersamar seperti /%6cogin, /chat/../login, /%2e/login,
+     * //login tidak lolos sebagai halaman chat.
+     */
+    private fun normalizedPath(rawPath: String): String? {
+        if (rawPath.contains('\\')) return null
+        val segments = mutableListOf<String>()
+        for (rawSegment in rawPath.split('/')) {
+            if (rawSegment.isEmpty()) continue
+            val decoded = percentDecode(rawSegment) ?: return null
+            // Double-encoding: sisa %XX setelah satu decode = tolak,
+            // agar %252f tidak menyembunyikan separator/login.
+            if (Regex("%[0-9a-fA-F]{2}").containsMatchIn(decoded)) return null
+            if (decoded.any { it == '/' || it == '\\' || it == ';' || it.code < 0x20 || it.code == 0x7f }) {
+                return null
+            }
+            when (decoded) {
+                "." -> Unit
+                ".." -> {
+                    if (segments.isEmpty()) return null
+                    segments.removeAt(segments.lastIndex)
+                }
+                else -> segments += decoded
+            }
+        }
+        if (segments.isEmpty()) return "/"
+        val encoded = segments.joinToString("/") { percentEncodeSegment(it) }
+        val trailing = if (rawPath.endsWith('/') || rawPath.endsWith("/.") ||
+            rawPath.endsWith("/..")) "/" else ""
+        return "/$encoded$trailing"
+    }
+
+    /** Percent-decode ketat UTF-8; '%' tanpa dua hex valid = null. */
+    private fun percentDecode(segment: String): String? {
+        val bytes = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < segment.length) {
+            val c = segment[i]
+            if (c == '%') {
+                if (i + 2 >= segment.length) return null
+                val hex = segment.substring(i + 1, i + 3)
+                if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                    return null
+                }
+                bytes.write(hex.toInt(16))
+                i += 3
+            } else {
+                bytes.write(c.toString().toByteArray(Charsets.UTF_8))
+                i++
+            }
+        }
+        return runCatching {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+        }.getOrNull()
+    }
+
+    /** Encode ulang segmen: hanya unreserved yang dibiarkan mentah. */
+    private fun percentEncodeSegment(segment: String): String {
+        val sb = StringBuilder()
+        for (byte in segment.toByteArray(Charsets.UTF_8)) {
+            val v = byte.toInt() and 0xff
+            val ch = v.toChar()
+            if (ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' ||
+                ch == '-' || ch == '.' || ch == '_' || ch == '~') {
+                sb.append(ch)
+            } else {
+                sb.append('%').append("%02X".format(v))
+            }
+        }
+        return sb.toString()
     }
 
     /** Judul dokumen WebView: trim + potong 120; kosong = label jujur umum. */
@@ -428,14 +517,52 @@ object BookmarkCrypto {
     }.getOrNull()
 
     /** Enkripsi URL bersih; null = jangan simpan bookmark. */
-    fun encryptUrl(cleanUrl: String): String? =
-        keystoreKey()?.let { encryptWithKey(it, cleanUrl) }
+    fun encryptUrl(cleanUrl: String): String? = encryptUrl(cleanUrl, ::keystoreKey)
+
+    /**
+     * Varian dengan penyedia kunci yang bisa disuntik (Task 006H
+     * Revision 1) agar kegagalan Keystore dapat disimulasikan di tes
+     * JVM: penyedia melempar exception / mengembalikan null (kunci
+     * tidak bisa didapat/dibuat) = enkripsi gagal = null. Tidak ada
+     * fallback URL mentah di jalur mana pun.
+     */
+    fun encryptUrl(
+        cleanUrl: String,
+        keyProvider: () -> javax.crypto.SecretKey?
+    ): String? = runCatching { keyProvider() }.getOrNull()
+        ?.let { encryptWithKey(it, cleanUrl) }
 
     /**
      * Dekripsi + validasi ulang; hasil yang tidak lolos sanitizedUrl
      * (mis. data rusak) diperlakukan gagal, tidak pernah dibuka.
      */
-    fun decryptUrl(encoded: String): String? =
-        keystoreKey()?.let { decryptWithKey(it, encoded) }
-            ?.let { BookmarkRules.sanitizedUrl(it) }
+    fun decryptUrl(encoded: String): String? = decryptUrl(encoded, ::keystoreKey)
+
+    fun decryptUrl(
+        encoded: String,
+        keyProvider: () -> javax.crypto.SecretKey?
+    ): String? = runCatching { keyProvider() }.getOrNull()
+        ?.let { decryptWithKey(it, encoded) }
+        ?.let { BookmarkRules.sanitizedUrl(it) }
+
+    /**
+     * Satu-satunya keputusan simpan bookmark: entity hanya dibuat bila
+     * enkripsi berhasil dan hasilnya bukan URL mentah. Enkripsi gagal
+     * (termasuk Keystore tidak tersedia) = null = pemanggil TIDAK
+     * menyimpan apa pun, bukan menyimpan URL mentah sebagai cadangan.
+     */
+    fun bookmarkToSave(
+        accountId: String,
+        title: String,
+        cleanUrl: String,
+        markedAt: Long = System.currentTimeMillis(),
+        encrypt: (String) -> String? = ::encryptUrl
+    ): BookmarkEntity? {
+        val encrypted = runCatching { encrypt(cleanUrl) }.getOrNull() ?: return null
+        if (encrypted == cleanUrl || encrypted.contains(cleanUrl)) return null
+        return BookmarkEntity(
+            accountId = accountId, title = title,
+            encryptedUrl = encrypted, markedAt = markedAt
+        )
+    }
 }

@@ -38,4 +38,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.webkit:webkit:1.12.1")
     testImplementation("junit:junit:4.13.2")
+    // Hanya tes JVM: SQLite asli untuk membuktikan migrasi Room v1->v2
+    // mempertahankan data (Task 006H Revision 1). Tidak masuk APK.
+    testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
 }

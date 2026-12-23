@@ -673,14 +673,14 @@ private fun PrivateChat(
                         bookmarkStatus = BookmarkRules.invalidUrlMessage()
                     } else {
                         val title = BookmarkRules.sanitizedTitle(webView?.title)
-                        val encrypted = BookmarkCrypto.encryptUrl(clean)
-                        if (encrypted == null) {
+                        // Enkripsi gagal (Keystore) = null = tidak
+                        // menyimpan apa pun, bukan URL mentah.
+                        val bookmark = BookmarkCrypto.bookmarkToSave(
+                            accountId = selected.id, title = title, cleanUrl = clean)
+                        if (bookmark == null) {
                             bookmarkStatus = BookmarkRules.encryptFailedMessage()
                         } else scope.launch {
-                            dao.upsertBookmark(BookmarkEntity(
-                                accountId = selected.id,
-                                title = title,
-                                encryptedUrl = encrypted))
+                            dao.upsertBookmark(bookmark)
                             bookmarkStatus = BookmarkRules.markedMessage()
                         }
                     }
