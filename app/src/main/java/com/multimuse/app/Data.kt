@@ -229,6 +229,27 @@ object PrivateChatRules {
 
     fun blockedNavigationMessage(): String =
         "Tautan dengan skema tidak didukung diblokir demi keamanan sesi."
+
+    /**
+     * Popup login (Task 005 Revision 1) HANYA boleh dibuat dengan profil
+     * akun yang sama persis dengan WebView utama akun terpilih — tidak
+     * pernah profil default/bersama. Profil diturunkan dari ID akun,
+     * bukan label tampilan.
+     */
+    fun popupProfileName(account: AccountEntity): String = account.webProfileName
+
+    /**
+     * Popup hanya dibuat bila multi-profile didukung DAN nama profil akun
+     * ada. Selain itu popup diblokir eksplisit, bukan dibuat tanpa profil.
+     */
+    fun canCreatePopup(multiProfileSupported: Boolean, profileName: String?): Boolean =
+        multiProfileSupported && !profileName.isNullOrBlank()
+
+    /** Pesan jujur saat popup diblokir; tidak mengklaim popup/login berhasil. */
+    fun popupBlockedMessage(): String =
+        "Popup tidak bisa dibuka dengan profil akun ini, jadi diblokir agar " +
+            "tidak memakai profil bersama. Coba lagi atau gunakan tombol " +
+            "Browser (sesi browser tidak terpisah antar akun)."
 }
 
 /** Aturan murni Dashboard Task 002: grid kantor + status jujur dari data lokal. */

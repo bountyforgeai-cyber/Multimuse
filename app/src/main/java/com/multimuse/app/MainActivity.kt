@@ -575,36 +575,58 @@ private fun PrivateChat(
         if (showWeb && SessionRules.canOpenIsolatedSession(multiProfile)) {
             // key per akun: WebView baru tiap pindah akun, profil tidak tercampur.
             androidx.compose.runtime.key(selected.id) {
-                var webView by remember { mutableStateOf<WebView?>(null) }
+                // Referensi WebView disimpan sebagai State holder eksplisit
+                // (Task 005 Revision 1): onDispose membaca .value terbaru,
+                // bukan nilai null yang tertangkap saat effect dibuat.
+                val webViewState = remember { mutableStateOf<WebView?>(null) }
+                var webView by webViewState
+                // Popup login yang masih hidup; semuanya berprofil akun ini
+                // dan ikut dihancurkan saat sesi ditutup/pindah akun.
+                val popupViews = remember { mutableSetOf<WebView>() }
+                // Cleanup hanya boleh berjalan sekali, tidak berulang.
+                val cleanedUp = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
                 var progress by remember { mutableIntStateOf(0) }
                 var pageError by remember { mutableStateOf<String?>(null) }
                 var canGoBack by remember { mutableStateOf(false) }
                 val lifecycleOwner = context as? LifecycleOwner
+                // Hancurkan satu WebView: hentikan, lepas dari parent, lalu
+                // destroy. Tiap langkah dijaga sendiri agar satu kegagalan
+                // tidak melewatkan langkah lain / menyebabkan crash.
+                fun destroyWebView(view: WebView) {
+                    runCatching { view.stopLoading() }
+                    runCatching {
+                        (view.parent as? android.view.ViewGroup)?.removeView(view)
+                    }
+                    runCatching { view.destroy() }
+                }
                 // Lifecycle: pause/resume WebView mengikuti Activity;
                 // keluar layar/pindah akun flush cookie profil ini lalu
-                // WebView dihancurkan agar tidak ada sesi nyangkut.
+                // WebView utama + popup dihancurkan agar tidak ada sesi
+                // nyangkut. Profil akun lain tidak disentuh.
                 DisposableEffect(selected.id, lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
-                            Lifecycle.Event.ON_PAUSE -> webView?.onPause()
-                            Lifecycle.Event.ON_RESUME -> webView?.onResume()
+                            Lifecycle.Event.ON_PAUSE -> webViewState.value?.onPause()
+                            Lifecycle.Event.ON_RESUME -> webViewState.value?.onResume()
                             else -> Unit
                         }
                     }
                     lifecycleOwner?.lifecycle?.addObserver(observer)
                     onDispose {
                         lifecycleOwner?.lifecycle?.removeObserver(observer)
-                        runCatching {
-                            ProfileStore.getInstance()
-                                .getOrCreateProfile(selected.webProfileName)
-                                .cookieManager.flush()
+                        if (cleanedUp.compareAndSet(false, true)) {
+                            runCatching {
+                                ProfileStore.getInstance()
+                                    .getOrCreateProfile(selected.webProfileName)
+                                    .cookieManager.flush()
+                            }
+                            // Salin dulu: destroy bisa memicu callback yang
+                            // mengubah set popup.
+                            popupViews.toList().forEach { destroyWebView(it) }
+                            popupViews.clear()
+                            webViewState.value?.let { destroyWebView(it) }
+                            webViewState.value = null
                         }
-                        webView?.apply {
-                            stopLoading()
-                            (parent as? android.view.ViewGroup)?.removeView(this)
-                            destroy()
-                        }
-                        webView = null
                     }
                 }
                 BackHandler(enabled = canGoBack) { webView?.goBack() }
@@ -659,9 +681,12 @@ private fun PrivateChat(
                             settings.allowContentAccess = false
                             settings.mixedContentMode =
                                 WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            // Popup login resmi (window.open) dimuat di
-                            // WebView sesi yang sama, bukan jendela baru
-                            // berprofil bersama.
+                            // Popup login resmi (window.open): profil akun
+                            // yang sama dipasang ke popup SEBELUM popup
+                            // memuat konten apa pun (Task 005 Revision 1).
+                            // Popup tidak pernah memakai profil
+                            // default/bersama; bila profil tidak bisa
+                            // dipasang, popup diblokir eksplisit.
                             settings.setSupportMultipleWindows(true)
                             settings.javaScriptCanOpenWindowsAutomatically = true
                             webChromeClient = object : WebChromeClient() {
@@ -673,18 +698,73 @@ private fun PrivateChat(
                                     view: WebView, isDialog: Boolean,
                                     isUserGesture: Boolean, resultMsg: Message
                                 ): Boolean {
+                                    val profileName =
+                                        PrivateChatRules.popupProfileName(selected)
+                                    if (!PrivateChatRules.canCreatePopup(
+                                            multiProfile, profileName)) {
+                                        pageError = PrivateChatRules.popupBlockedMessage()
+                                        return false
+                                    }
                                     val popup = WebView(ctx)
+                                    // Profil akun ini dipasang sebelum
+                                    // transport/load apa pun. Gagal pasang =
+                                    // popup dihancurkan + diblokir, bukan
+                                    // diteruskan dengan profil bersama.
+                                    val profileAttached = runCatching {
+                                        val popupProfile = ProfileStore.getInstance()
+                                            .getOrCreateProfile(profileName)
+                                        WebViewCompat.setProfile(popup, profileName)
+                                        popupProfile.cookieManager.setAcceptCookie(true)
+                                        popupProfile.cookieManager
+                                            .setAcceptThirdPartyCookies(popup, true)
+                                    }.isSuccess
+                                    if (!profileAttached) {
+                                        destroyWebView(popup)
+                                        pageError = PrivateChatRules.popupBlockedMessage()
+                                        return false
+                                    }
+                                    popup.settings.javaScriptEnabled = true
+                                    popup.settings.domStorageEnabled = true
+                                    popup.settings.allowFileAccess = false
+                                    popup.settings.allowContentAccess = false
+                                    popup.settings.mixedContentMode =
+                                        WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    // Popup tidak membuka popup bersarang
+                                    // yang bisa lolos dari profil akun ini.
+                                    popup.settings.setSupportMultipleWindows(false)
+                                    popup.webChromeClient = object : WebChromeClient() {
+                                        override fun onCloseWindow(window: WebView) {
+                                            popupViews.remove(window)
+                                            destroyWebView(window)
+                                        }
+                                    }
                                     popup.webViewClient = object : WebViewClient() {
                                         override fun shouldOverrideUrlLoading(
                                             v: WebView, request: WebResourceRequest
                                         ): Boolean {
                                             val url = request.url.toString()
-                                            if (PrivateChatRules.navigationAction(url) ==
-                                                PrivateChatRules.NavigationAction.LOAD_IN_WEBVIEW
-                                            ) view.loadUrl(url)
+                                            when (PrivateChatRules.navigationAction(url)) {
+                                                PrivateChatRules.NavigationAction
+                                                    .LOAD_IN_WEBVIEW -> view.loadUrl(url)
+                                                PrivateChatRules.NavigationAction
+                                                    .OPEN_EXTERNAL -> runCatching {
+                                                        ctx.startActivity(Intent(
+                                                            Intent.ACTION_VIEW, Uri.parse(url)))
+                                                    }
+                                                PrivateChatRules.NavigationAction.BLOCK ->
+                                                    pageError = PrivateChatRules
+                                                        .blockedNavigationMessage()
+                                            }
                                             return true
                                         }
                                     }
+                                    // Popup lama (isinya sudah dialihkan ke
+                                    // WebView utama) dihancurkan agar tidak
+                                    // menumpuk; yang baru dilacak untuk
+                                    // cleanup saat sesi ditutup/pindah akun.
+                                    popupViews.toList().forEach { destroyWebView(it) }
+                                    popupViews.clear()
+                                    popupViews.add(popup)
                                     val transport = resultMsg.obj as WebView.WebViewTransport
                                     transport.webView = popup
                                     resultMsg.sendToTarget()

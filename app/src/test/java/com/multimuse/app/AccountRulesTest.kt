@@ -197,6 +197,32 @@ class PrivateChatRulesTest {
             .startsWith("Riwayat"))
     }
 
+    // Task 005 Revision 1: popup hanya dengan profil akun yang sama,
+    // tidak pernah profil default/bersama atau profil akun lain.
+    @Test fun popupProfilAkunYangSama() {
+        val a = AccountEntity(id = "aaa", label = "A", characterIndex = 0)
+        val b = AccountEntity(id = "bbb", label = "B", characterIndex = 1)
+        assertEquals(a.webProfileName, PrivateChatRules.popupProfileName(a))
+        assertEquals("multimuse_aaa", PrivateChatRules.popupProfileName(a))
+        assertEquals(false,
+            PrivateChatRules.popupProfileName(a) == PrivateChatRules.popupProfileName(b))
+        // Rename tidak mengubah profil popup (berbasis ID, bukan label).
+        assertEquals(PrivateChatRules.popupProfileName(a),
+            PrivateChatRules.popupProfileName(AccountRules.renamed(a, "Baru")!!))
+    }
+
+    @Test fun popupDiblokirTanpaProfilAman() {
+        // Tanpa multi-profile popup diblokir, bukan dibuat berprofil bersama.
+        assertEquals(false, PrivateChatRules.canCreatePopup(false, "multimuse_aaa"))
+        assertEquals(false, PrivateChatRules.canCreatePopup(true, null))
+        assertEquals(false, PrivateChatRules.canCreatePopup(true, "  "))
+        assertEquals(true, PrivateChatRules.canCreatePopup(true, "multimuse_aaa"))
+        val msg = PrivateChatRules.popupBlockedMessage()
+        assertEquals(true, msg.contains("diblokir"))
+        assertEquals(true, msg.contains("profil bersama"))
+        assertEquals(false, msg.contains("berhasil login"))
+    }
+
     @Test fun pesanErrorTanpaKlaimLogin() {
         assertEquals(true, PrivateChatRules.pageErrorMessage()
             .contains("Login belum terverifikasi"))
