@@ -231,4 +231,62 @@ class PrivateChatRulesTest {
         assertEquals(true, PrivateChatRules.pageErrorMessage(403)
             .contains("belum terverifikasi"))
     }
+
+    // Task 006H: validasi URL bookmark — hanya HTTPS muse.ai/subdomain
+    // resmi, query+fragment dibuang, halaman login ditolak.
+    @Test fun bookmarkUrlValidasi() {
+        assertEquals("https://muse.ai/chat/abc",
+            BookmarkRules.sanitizedUrl("https://muse.ai/chat/abc?token=x#frag"))
+        assertEquals("https://app.muse.ai/",
+            BookmarkRules.sanitizedUrl("https://app.muse.ai"))
+        assertEquals(null, BookmarkRules.sanitizedUrl("http://muse.ai/chat/abc"))
+        assertEquals(null, BookmarkRules.sanitizedUrl("https://muse.ai.evil.com/chat"))
+        assertEquals(null, BookmarkRules.sanitizedUrl("https://evil-muse.ai/chat"))
+        assertEquals(null, BookmarkRules.sanitizedUrl("https://muse.ai/login"))
+        assertEquals(null, BookmarkRules.sanitizedUrl("https://muse.ai/auth/callback?code=x"))
+        assertEquals(null, BookmarkRules.sanitizedUrl("https://user@muse.ai/chat"))
+        assertEquals(null, BookmarkRules.sanitizedUrl("https://muse.ai:8443/chat"))
+        assertEquals(null, BookmarkRules.sanitizedUrl(null))
+        assertEquals(null, BookmarkRules.sanitizedUrl("bukan url"))
+        // ID di query dibuang, tidak dicari jalan pintasnya.
+        assertEquals("https://muse.ai/chat",
+            BookmarkRules.sanitizedUrl("https://muse.ai/chat?id=rahasia"))
+    }
+
+    @Test fun bookmarkJudulJujur() {
+        assertEquals("Halaman Muse.ai", BookmarkRules.sanitizedTitle(null))
+        assertEquals("Halaman Muse.ai", BookmarkRules.sanitizedTitle("  "))
+        assertEquals("Judul", BookmarkRules.sanitizedTitle("  Judul  "))
+        assertEquals(120, BookmarkRules.sanitizedTitle("x".repeat(200)).length)
+        assertEquals("Terakhir Ditandai", BookmarkRules.LABEL)
+    }
+
+    // Enkripsi AES-GCM: round-trip, ciphertext bukan URL mentah, kunci
+    // salah / data rusak = gagal (null), bukan fallback mentah.
+    @Test fun bookmarkEnkripsiDekripsi() {
+        val keyGen = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }
+        val key = keyGen.generateKey()
+        val otherKey = keyGen.generateKey()
+        val url = "https://muse.ai/chat/abc"
+        val encrypted = BookmarkCrypto.encryptWithKey(key, url)!!
+        assertEquals(false, encrypted.contains("muse.ai"))
+        assertEquals(false, encrypted.contains("/chat/abc"))
+        assertEquals(url, BookmarkCrypto.decryptWithKey(key, encrypted))
+        assertEquals(null, BookmarkCrypto.decryptWithKey(otherKey, encrypted))
+        assertEquals(null, BookmarkCrypto.decryptWithKey(key, "bukan-base64!!"))
+        assertEquals(null, BookmarkCrypto.decryptWithKey(key,
+            java.util.Base64.getEncoder().encodeToString(ByteArray(8))))
+        // IV acak: enkripsi ulang tidak menghasilkan ciphertext sama.
+        assertEquals(false, encrypted == BookmarkCrypto.encryptWithKey(key, url))
+    }
+
+    // Pemetaan akun + urutan: bookmark terikat accountId pemiliknya,
+    // terbaru ditandai dulu, satu entri per akun (PK accountId).
+    @Test fun bookmarkPemetaanDanUrutan() {
+        val lama = BookmarkEntity("aaa", "Lama", "enc1", markedAt = 100)
+        val baru = BookmarkEntity("bbb", "Baru", "enc2", markedAt = 200)
+        val sorted = BookmarkRules.sorted(listOf(lama, baru))
+        assertEquals(listOf("bbb", "aaa"), sorted.map { it.accountId })
+        assertEquals("aaa", lama.accountId)
+    }
 }

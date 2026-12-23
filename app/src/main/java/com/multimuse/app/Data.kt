@@ -10,6 +10,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -39,6 +41,21 @@ data class LocalNoteEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+/**
+ * Bookmark "Terakhir Ditandai" Task 006H: maksimal satu per akun (PK
+ * accountId). URL/path HANYA tersimpan terenkripsi Android Keystore
+ * (Base64 IV+ciphertext); URL mentah tidak pernah disimpan/dicatat log.
+ * Judul = judul dokumen WebView saat pengguna menekan Tandai, bukan
+ * klaim judul percakapan terverifikasi.
+ */
+@Entity(tableName = "bookmarks")
+data class BookmarkEntity(
+    @PrimaryKey val accountId: String,
+    val title: String,
+    val encryptedUrl: String,
+    val markedAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface MultiMuseDao {
     @Query("SELECT * FROM accounts ORDER BY createdAt ASC")
@@ -61,9 +78,18 @@ interface MultiMuseDao {
 
     @Query("DELETE FROM local_notes WHERE accountId = :accountId")
     suspend fun deleteNotesFor(accountId: String)
+
+    @Query("SELECT * FROM bookmarks ORDER BY markedAt DESC")
+    fun observeBookmarks(): Flow<List<BookmarkEntity>>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertBookmark(bookmark: BookmarkEntity)
+
+    @Query("DELETE FROM bookmarks WHERE accountId = :accountId")
+    suspend fun deleteBookmark(accountId: String)
 }
 
-@Database(entities = [AccountEntity::class, LocalNoteEntity::class], version = 1, exportSchema = false)
+@Database(entities = [AccountEntity::class, LocalNoteEntity::class, BookmarkEntity::class], version = 2, exportSchema = false)
 abstract class MultiMuseDb : RoomDatabase() {
     abstract fun dao(): MultiMuseDao
 
@@ -72,7 +98,19 @@ abstract class MultiMuseDb : RoomDatabase() {
         fun get(context: Context): MultiMuseDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, MultiMuseDb::class.java, "multimuse.db"
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+        }
+
+        /** Migration aditif v1->v2 (Task 006H): data lama dipertahankan. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `bookmarks` (" +
+                        "`accountId` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                        "`encryptedUrl` TEXT NOT NULL, `markedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`accountId`))"
+                )
+            }
         }
     }
 }
@@ -272,4 +310,132 @@ object DashboardRules {
     fun formatTime(epochMs: Long): String =
         java.text.SimpleDateFormat("d MMM yyyy HH:mm", java.util.Locale("in", "ID"))
             .format(java.util.Date(epochMs))
+}
+
+/** Aturan murni bookmark Task 006H. */
+object BookmarkRules {
+    const val LABEL = "Terakhir Ditandai"
+
+    /**
+     * Validasi URL aktif WebView sebelum ditandai: hanya HTTPS host
+     * muse.ai / subdomain resminya, tanpa userinfo/port aneh, bukan
+     * halaman login/auth. Query + fragment DIBUANG (ID percakapan di
+     * sana tidak dicari jalan pintasnya). Null = jangan simpan.
+     */
+    fun sanitizedUrl(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val uri = runCatching { java.net.URI(raw.trim()) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        val host = uri.host?.lowercase() ?: return null
+        if (host != "muse.ai" && !host.endsWith(".muse.ai")) return null
+        if (uri.userInfo != null) return null
+        if (uri.port != -1 && uri.port != 443) return null
+        val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
+        val lower = path.lowercase()
+        val loginMarkers = listOf("/login", "/signin", "/sign-in", "/auth", "/oauth")
+        if (loginMarkers.any { lower == it || lower.startsWith("$it/") || lower.startsWith("$it-") }) {
+            return null
+        }
+        return "https://$host$path"
+    }
+
+    /** Judul dokumen WebView: trim + potong 120; kosong = label jujur umum. */
+    fun sanitizedTitle(raw: String?): String {
+        val title = raw?.trim().orEmpty()
+        return if (title.isEmpty()) "Halaman Muse.ai" else title.take(120)
+    }
+
+    fun invalidUrlMessage(): String =
+        "Halaman ini tidak bisa ditandai (bukan halaman muse.ai yang valid " +
+            "atau masih halaman login). Bookmark tidak disimpan."
+
+    fun encryptFailedMessage(): String =
+        "Enkripsi URL gagal, jadi bookmark tidak disimpan. " +
+            "URL mentah tidak pernah disimpan sebagai cadangan."
+
+    fun decryptFailedMessage(): String =
+        "URL bookmark tidak dapat dipulihkan di perangkat ini. " +
+            "Hapus bookmark ini lalu tandai ulang dari Private Chat."
+
+    fun markedMessage(): String =
+        "Chat ditandai. Labelnya Terakhir Ditandai — membuka ulang halaman " +
+            "yang sama belum dijamin sampai teruji di perangkat."
+
+    /** Urut bookmark terbaru ditandai dulu; pemetaan akun via accountId. */
+    fun sorted(bookmarks: List<BookmarkEntity>): List<BookmarkEntity> =
+        bookmarks.sortedByDescending { it.markedAt }
+}
+
+/**
+ * Enkripsi URL bookmark AES-256-GCM. Kunci produksi dari Android
+ * Keystore (alias tetap, tidak pernah keluar Keystore); fungsi
+ * encrypt/decryptWithKey murni javax.crypto agar bisa diuji JVM.
+ * Format simpan: Base64(IV 12 byte || ciphertext+tag). Kegagalan apa
+ * pun = null, tidak ada fallback URL mentah, URL tidak dicatat log.
+ */
+object BookmarkCrypto {
+    private const val KEY_ALIAS = "multimuse_bookmark_url"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val IV_BYTES = 12
+    private const val TAG_BITS = 128
+
+    fun encryptWithKey(key: javax.crypto.SecretKey, plaintext: String): String? =
+        runCatching {
+            val cipher = javax.crypto.Cipher.getInstance(TRANSFORMATION)
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val body = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+            java.util.Base64.getEncoder().encodeToString(iv + body)
+        }.getOrNull()
+
+    fun decryptWithKey(key: javax.crypto.SecretKey, encoded: String): String? =
+        runCatching {
+            val raw = java.util.Base64.getDecoder().decode(encoded)
+            require(raw.size > IV_BYTES)
+            val cipher = javax.crypto.Cipher.getInstance(TRANSFORMATION)
+            cipher.init(
+                javax.crypto.Cipher.DECRYPT_MODE, key,
+                javax.crypto.spec.GCMParameterSpec(TAG_BITS, raw.copyOfRange(0, IV_BYTES))
+            )
+            String(cipher.doFinal(raw.copyOfRange(IV_BYTES, raw.size)), Charsets.UTF_8)
+        }.getOrNull()
+
+    /** Kunci Keystore; dibuat sekali bila belum ada. Null bila Keystore gagal. */
+    private fun keystoreKey(): javax.crypto.SecretKey? = runCatching {
+        val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
+            .apply { load(null) }
+        (keyStore.getEntry(KEY_ALIAS, null) as? java.security.KeyStore.SecretKeyEntry)
+            ?.secretKey
+            ?: run {
+                val generator = javax.crypto.KeyGenerator.getInstance(
+                    android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+                    "AndroidKeyStore"
+                )
+                generator.init(
+                    android.security.keystore.KeyGenParameterSpec.Builder(
+                        KEY_ALIAS,
+                        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                            android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+                    )
+                        .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(
+                            android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build()
+                )
+                generator.generateKey()
+            }
+    }.getOrNull()
+
+    /** Enkripsi URL bersih; null = jangan simpan bookmark. */
+    fun encryptUrl(cleanUrl: String): String? =
+        keystoreKey()?.let { encryptWithKey(it, cleanUrl) }
+
+    /**
+     * Dekripsi + validasi ulang; hasil yang tidak lolos sanitizedUrl
+     * (mis. data rusak) diperlakukan gagal, tidak pernah dibuka.
+     */
+    fun decryptUrl(encoded: String): String? =
+        keystoreKey()?.let { decryptWithKey(it, encoded) }
+            ?.let { BookmarkRules.sanitizedUrl(it) }
 }

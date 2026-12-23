@@ -128,6 +128,9 @@ private fun MultiMuseApp(dao: MultiMuseDao) {
     }
     // Id tersimpan hanya dipakai bila akunnya masih ada.
     val selected = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
+    // URL bookmark "Lanjutkan Chat" (Task 006H) hanya untuk akun pemiliknya;
+    // dibersihkan begitu pengguna memilih akun lain secara manual.
+    var pendingBookmarkUrl by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         containerColor = Navy,
@@ -144,8 +147,14 @@ private fun MultiMuseApp(dao: MultiMuseDao) {
                 0 -> Dashboard(dao, accounts, selected?.id,
                     onSelect = { selectAccount(it.ifEmpty { null }) },
                     onOpen = { selectAccount(it); tab = 2 })
-                1 -> MultiChat(dao, accounts) { selectAccount(it); tab = 2 }
-                else -> PrivateChat(dao, accounts, selected) { selectAccount(it) }
+                1 -> MultiChat(dao, accounts,
+                    onOpen = { selectAccount(it); pendingBookmarkUrl = null; tab = 2 },
+                    onContinue = { id, url ->
+                        selectAccount(id); pendingBookmarkUrl = url; tab = 2
+                    })
+                else -> PrivateChat(dao, accounts, selected, pendingBookmarkUrl) {
+                    selectAccount(it); pendingBookmarkUrl = null
+                }
             }
         }
     }
@@ -307,7 +316,7 @@ private fun Dashboard(
                     // dihapus dan kegagalan ditampilkan (Task 004A).
                     val outcome = deleteWebProfile(SessionRules.cleanupTargetProfile(account))
                     if (SessionRules.shouldDeleteLocalAccount(outcome)) {
-                        scope.launch { dao.deleteNotesFor(account.id); dao.deleteAccount(account.id) }
+                        scope.launch { dao.deleteNotesFor(account.id); dao.deleteBookmark(account.id); dao.deleteAccount(account.id) }
                         onSelect(AccountRules.selectionAfterDelete(accounts, account.id, selectedId) ?: "")
                         pendingDelete = null; deleteError = null
                     } else {
@@ -423,12 +432,12 @@ private fun deleteWebProfile(profileName: String): SessionRules.ProfileDeleteOut
  * ditelan runCatching jadi klaim sukses.
  */
 @SuppressLint("RequiresFeature")
-private fun clearWebProfileSession(profileName: String, onResult: (String) -> Unit) {
+private fun clearWebProfileSession(profileName: String, onResult: (String, Boolean) -> Unit) {
     // Guard satu hasil akhir: callback async + kegagalan sinkron tidak
     // boleh sama-sama mengirim hasil.
     val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
-    fun deliver(message: String) {
-        if (delivered.compareAndSet(false, true)) onResult(message)
+    fun deliver(message: String, succeeded: Boolean = false) {
+        if (delivered.compareAndSet(false, true)) onResult(message, succeeded)
     }
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
         deliver(SessionRules.clearSessionUnsupportedMessage())
@@ -449,7 +458,9 @@ private fun clearWebProfileSession(profileName: String, onResult: (String) -> Un
                     cookiesRemoved = cookiesRemoved && flushed,
                     webStorageCleared = webStorageCleared,
                     geolocationCleared = geolocationCleared
-                )
+                ),
+                SessionRules.clearSessionSucceeded(
+                    cookiesRemoved && flushed, webStorageCleared, geolocationCleared)
             )
         }
     }.onFailure {
@@ -467,7 +478,8 @@ private fun clearWebProfileSession(profileName: String, onResult: (String) -> Un
 @Composable
 private fun PrivateChat(
     dao: MultiMuseDao, accounts: List<AccountEntity>,
-    selected: AccountEntity?, onSelect: (String) -> Unit
+    selected: AccountEntity?, initialUrl: String? = null,
+    onSelect: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -476,10 +488,17 @@ private fun PrivateChat(
     var clearingSession by remember { mutableStateOf(false) }
     var clearSessionStatus by remember { mutableStateOf<String?>(null) }
     var note by remember(selected?.id) { mutableStateOf("") }
+    var bookmarkStatus by remember(selected?.id) { mutableStateOf<String?>(null) }
+    // URL awal sesi: bookmark akun ini bila datang dari Lanjutkan Chat,
+    // selain itu halaman utama muse.ai. Pindah akun manual membersihkan
+    // pendingBookmarkUrl di parent, jadi URL akun lain tidak pernah dipakai.
+    var sessionUrl by remember(selected?.id) { mutableStateOf(initialUrl ?: MUSE_URL) }
     var browserError by remember { mutableStateOf<String?>(null) }
     // Pindah akun dari jalur mana pun: sesi akun lama ditutup, pemetaan
     // profil akun baru tidak pernah memakai WebView akun sebelumnya.
-    LaunchedEffect(selected?.id) { showWeb = false; clearSessionStatus = null }
+    LaunchedEffect(selected?.id) {
+        showWeb = initialUrl != null; clearSessionStatus = null
+    }
     val multiProfile = remember {
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
     }
@@ -509,6 +528,7 @@ private fun PrivateChat(
             // Tanpa multi-profile, WebView akan memakai profil bersama dan sesi
             // bisa tercampur: tombol dinonaktifkan, bukan dibuka diam-diam.
             Button(onClick = {
+                sessionUrl = MUSE_URL
                 showWeb = true
                 scope.launch { dao.updateAccount(selected.copy(lastOpenedAt = System.currentTimeMillis())) }
             }, enabled = SessionRules.canOpenIsolatedSession(multiProfile),
@@ -558,10 +578,13 @@ private fun PrivateChat(
                     showWeb = false
                     clearingSession = true
                     clearSessionStatus = null
-                    clearWebProfileSession(SessionRules.cleanupTargetProfile(selected)) { msg ->
+                    clearWebProfileSession(SessionRules.cleanupTargetProfile(selected)) { msg, ok ->
                         clearingSession = false
                         clearSessionStatus = msg
                         confirmClearSession = false
+                        // Metadata bookmark hanya dihapus bila cleanup sesi
+                        // benar-benar berhasil penuh (Task 006H).
+                        if (ok) scope.launch { dao.deleteBookmark(selected.id) }
                     }
                 }, enabled = !clearingSession) {
                     Text(if (clearingSession) "Menghapus…" else "Hapus Sesi")
@@ -640,6 +663,33 @@ private fun PrivateChat(
                         Text("Muat Ulang")
                     }
                     OutlinedButton(onClick = { showWeb = false }) { Text("Tutup Sesi") }
+                }
+                // Tandai Chat Ini (Task 006H): satu-satunya jalur capture,
+                // hanya saat pengguna menekan. Judul + URL aktif dari API
+                // WebView resmi; DOM/isi pesan tidak dibaca.
+                Button(onClick = {
+                    val clean = BookmarkRules.sanitizedUrl(webView?.url)
+                    if (clean == null) {
+                        bookmarkStatus = BookmarkRules.invalidUrlMessage()
+                    } else {
+                        val title = BookmarkRules.sanitizedTitle(webView?.title)
+                        val encrypted = BookmarkCrypto.encryptUrl(clean)
+                        if (encrypted == null) {
+                            bookmarkStatus = BookmarkRules.encryptFailedMessage()
+                        } else scope.launch {
+                            dao.upsertBookmark(BookmarkEntity(
+                                accountId = selected.id,
+                                title = title,
+                                encryptedUrl = encrypted))
+                            bookmarkStatus = BookmarkRules.markedMessage()
+                        }
+                    }
+                }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text("Tandai Chat Ini")
+                }
+                bookmarkStatus?.let {
+                    Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        fontSize = 12.sp, color = Gold)
                 }
                 Text(
                     "Sesi ${selected.label} di muse.ai resmi. Halaman terbuka " +
@@ -830,7 +880,7 @@ private fun PrivateChat(
                                     }
                                 }
                             }
-                            loadUrl(MUSE_URL)
+                            loadUrl(sessionUrl)
                             webView = this
                         }
                     },
@@ -871,10 +921,17 @@ private fun PrivateChat(
 }
 
 @Composable
-private fun MultiChat(dao: MultiMuseDao, accounts: List<AccountEntity>, onOpen: (String) -> Unit) {
+private fun MultiChat(
+    dao: MultiMuseDao, accounts: List<AccountEntity>,
+    onOpen: (String) -> Unit, onContinue: (String, String) -> Unit
+) {
     val scope = rememberCoroutineScope()
     var broadcast by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf<String?>(null) }
+    val bookmarks by dao.observeBookmarks().collectAsState(initial = emptyList())
+    val multiProfile = remember {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    }
 
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -899,6 +956,62 @@ private fun MultiChat(dao: MultiMuseDao, accounts: List<AccountEntity>, onOpen: 
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text("Simpan ke Semua Akun") }
             saved?.let { Text(it, color = Gold) }
+        }
+        item {
+            Text(BookmarkRules.LABEL + " per Akun",
+                fontWeight = FontWeight.Bold, color = Gold)
+            Text(
+                "Satu bookmark per akun dari tombol Tandai Chat Ini di Private Chat. " +
+                    "Judulnya judul halaman saat ditandai, waktunya waktu ditandai — " +
+                    "bukan waktu pesan. Balasan tetap kamu ketik sendiri di UI resmi " +
+                    "Private Chat akun pemiliknya.",
+                fontSize = 12.sp, color = Color(0xFF94A3B8))
+            if (!multiProfile) Text(
+                "Multi-profile tidak didukung perangkat ini, jadi bookmark tidak " +
+                    "dibuka lewat browser bersama agar sesi tidak tercampur.",
+                fontSize = 12.sp, color = Color(0xFFF87171))
+            if (bookmarks.isEmpty()) Text(
+                "Belum ada chat ditandai. Buka Private Chat lalu tekan Tandai Chat Ini.",
+                fontSize = 12.sp, color = Color(0xFF94A3B8))
+        }
+        items(BookmarkRules.sorted(bookmarks), key = { it.accountId }) { bookmark ->
+            val account = accounts.firstOrNull { it.id == bookmark.accountId }
+            if (account != null) {
+                val restoredUrl = remember(bookmark.encryptedUrl) {
+                    BookmarkCrypto.decryptUrl(bookmark.encryptedUrl)
+                }
+                Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, Gold)) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PixelCharacterView(account.characterIndex, Modifier.size(56.dp))
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(account.label, fontWeight = FontWeight.Bold)
+                            Text(bookmark.title, fontSize = 13.sp,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(BookmarkRules.LABEL + ": " +
+                                DashboardRules.formatTime(bookmark.markedAt),
+                                fontSize = 12.sp, color = Color(0xFF94A3B8))
+                            if (restoredUrl == null) Text(
+                                BookmarkRules.decryptFailedMessage(),
+                                fontSize = 12.sp, color = Color(0xFFF87171))
+                        }
+                    }
+                    Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { restoredUrl?.let { onContinue(account.id, it) } },
+                            enabled = multiProfile && restoredUrl != null,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Lanjutkan Chat") }
+                        OutlinedButton(onClick = {
+                            scope.launch { dao.deleteBookmark(account.id) }
+                        }) {
+                            Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
+                            Text(" Hapus", color = Color(0xFFF87171))
+                        }
+                    }
+                }
+            }
         }
         items(accounts, key = { it.id }) { account ->
             Card(colors = CardDefaults.cardColors(containerColor = Panel),
