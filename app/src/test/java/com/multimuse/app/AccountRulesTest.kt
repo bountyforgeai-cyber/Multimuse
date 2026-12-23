@@ -86,9 +86,9 @@ class SessionRulesTest {
     // Task 004A poin 2: kegagalan ditangani jujur — logout tidak diklaim
     // berhasil dan akun lokal tidak dihapus seolah sesi sudah bersih.
     @Test fun kegagalanCleanupDitangani() {
-        assertEquals(true, SessionRules.clearSessionMessage(true)
+        assertEquals(true, SessionRules.clearSessionMessage(true, true, true)
             .contains("sudah dibersihkan"))
-        assertEquals(true, SessionRules.clearSessionMessage(false)
+        assertEquals(true, SessionRules.clearSessionMessage(false, false, false)
             .contains("belum tentu berhasil"))
         assertEquals(false, SessionRules.shouldDeleteLocalAccount(
             SessionRules.ProfileDeleteOutcome.FAILED))
@@ -107,6 +107,34 @@ class SessionRulesTest {
             SessionRules.profileDeleteOutcome(profileExists = true, deleteReturned = false))
         assertEquals(true, SessionRules.shouldDeleteLocalAccount(
             SessionRules.ProfileDeleteOutcome.DELETED))
+    }
+
+    // Task 004A Revision 1: sukses hanya bila cookie + storage + izin
+    // lokasi semuanya berhasil; satu gagal = pesan kegagalan jujur.
+    @Test fun cookieSuksesStorageGagalBukanSukses() {
+        assertEquals(false, SessionRules.clearSessionSucceeded(true, false, true))
+        val msg = SessionRules.clearSessionMessage(true, false, true)
+        assertEquals(false, msg.contains("sudah dibersihkan"))
+        assertEquals(true, msg.contains("storage web"))
+        assertEquals(true, msg.contains("belum tentu berhasil"))
+    }
+
+    @Test fun cookieSuksesIzinLokasiGagalBukanSukses() {
+        assertEquals(false, SessionRules.clearSessionSucceeded(true, true, false))
+        val msg = SessionRules.clearSessionMessage(true, true, false)
+        assertEquals(false, msg.contains("sudah dibersihkan"))
+        assertEquals(true, msg.contains("izin lokasi"))
+        assertEquals(true, msg.contains("belum tentu berhasil"))
+    }
+
+    @Test fun semuaOperasiSuksesBaruSukses() {
+        assertEquals(true, SessionRules.clearSessionSucceeded(true, true, true))
+        assertEquals(true, SessionRules.clearSessionMessage(true, true, true)
+            .contains("sudah dibersihkan"))
+        // Cookie gagal pun bukan sukses walau dua lainnya berhasil.
+        assertEquals(false, SessionRules.clearSessionSucceeded(false, true, true))
+        assertEquals(true, SessionRules.clearSessionMessage(false, true, true)
+            .contains("cookie"))
     }
 
     // Task 004A poin 5: tanpa multi-profile tetap aman — sesi diblokir,

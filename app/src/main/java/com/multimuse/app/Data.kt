@@ -157,14 +157,36 @@ object SessionRules {
             "Coba lagi; sesi akun lain tidak disentuh."
 
     /**
-     * Pesan hasil hapus sesi: sukses hanya diklaim setelah callback
-     * removeAllCookies mengonfirmasi; gagal/tidak terkonfirmasi dilaporkan
-     * apa adanya, bukan dianggap logout berhasil.
+     * Sukses hapus sesi hanya bila cookie, Web Storage, DAN izin lokasi
+     * semuanya terkonfirmasi berhasil (Task 004A Revision 1). Satu saja
+     * gagal/tidak terkonfirmasi = bukan sukses.
      */
-    fun clearSessionMessage(cookiesRemoved: Boolean): String =
-        if (cookiesRemoved) "Sesi akun ini sudah dibersihkan (logout lokal)."
-        else "Penghapusan cookie tidak terkonfirmasi berhasil. " +
+    fun clearSessionSucceeded(
+        cookiesRemoved: Boolean,
+        webStorageCleared: Boolean,
+        geolocationCleared: Boolean
+    ): Boolean = cookiesRemoved && webStorageCleared && geolocationCleared
+
+    /**
+     * Pesan hasil hapus sesi dari gabungan ketiga operasi. Kegagalan
+     * disebut apa adanya per bagian, bukan ditelan jadi klaim sukses.
+     */
+    fun clearSessionMessage(
+        cookiesRemoved: Boolean,
+        webStorageCleared: Boolean,
+        geolocationCleared: Boolean
+    ): String {
+        if (clearSessionSucceeded(cookiesRemoved, webStorageCleared, geolocationCleared)) {
+            return "Sesi akun ini sudah dibersihkan (logout lokal)."
+        }
+        val failed = mutableListOf<String>()
+        if (!cookiesRemoved) failed += "cookie"
+        if (!webStorageCleared) failed += "storage web"
+        if (!geolocationCleared) failed += "izin lokasi"
+        return "Pembersihan sesi belum terkonfirmasi berhasil " +
+            "(${failed.joinToString(", ")}). " +
             "Logout lokal belum tentu berhasil — coba lagi."
+    }
 
     fun clearSessionUnsupportedMessage(): String =
         "Multi-profile tidak didukung perangkat ini, jadi tidak ada sesi " +

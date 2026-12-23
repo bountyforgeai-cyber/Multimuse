@@ -392,30 +392,51 @@ private fun deleteWebProfile(profileName: String): SessionRules.ProfileDeleteOut
 }
 
 /**
- * Logout lokal satu akun (Task 004/004A): bersihkan cookie + storage + izin
- * lokasi profil akun itu saja lewat API resmi AndroidX WebKit. Cookie tidak
- * dibaca/diekstrak, akun lain tidak disentuh. removeAllCookies itu async:
- * [onResult] hanya dipanggil dari callback-nya (atau kegagalan sinkron),
- * jadi logout tidak pernah diklaim berhasil sebelum operasi selesai.
+ * Logout lokal satu akun (Task 004/004A Rev.1): bersihkan cookie + storage +
+ * izin lokasi profil akun itu saja lewat API resmi AndroidX WebKit. Cookie
+ * tidak dibaca/diekstrak, akun lain tidak disentuh. removeAllCookies itu
+ * async: [onResult] hanya dipanggil dari callback-nya (atau kegagalan
+ * sinkron), tepat satu hasil akhir, dan sukses hanya diklaim bila ketiga
+ * operasi terkonfirmasi berhasil — kegagalan storage/izin lokasi tidak
+ * ditelan runCatching jadi klaim sukses.
  */
 @SuppressLint("RequiresFeature")
 private fun clearWebProfileSession(profileName: String, onResult: (String) -> Unit) {
+    // Guard satu hasil akhir: callback async + kegagalan sinkron tidak
+    // boleh sama-sama mengirim hasil.
+    val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun deliver(message: String) {
+        if (delivered.compareAndSet(false, true)) onResult(message)
+    }
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-        onResult(SessionRules.clearSessionUnsupportedMessage())
+        deliver(SessionRules.clearSessionUnsupportedMessage())
         return
     }
     runCatching {
         val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
         profile.cookieManager.removeAllCookies { cookiesRemoved ->
-            // Storage + izin lokasi profil ini saja, setelah cookie selesai.
-            runCatching {
-                profile.cookieManager.flush()
-                profile.webStorage.deleteAllData()
-                profile.geolocationPermissions.clearAll()
-            }
-            onResult(SessionRules.clearSessionMessage(cookiesRemoved))
+            // Tiap operasi profil ini saja, hasilnya dicatat sendiri-sendiri
+            // setelah cookie selesai; flush gagal = cookie belum terkonfirmasi.
+            val flushed = runCatching { profile.cookieManager.flush() }.isSuccess
+            val webStorageCleared =
+                runCatching { profile.webStorage.deleteAllData() }.isSuccess
+            val geolocationCleared =
+                runCatching { profile.geolocationPermissions.clearAll() }.isSuccess
+            deliver(
+                SessionRules.clearSessionMessage(
+                    cookiesRemoved = cookiesRemoved && flushed,
+                    webStorageCleared = webStorageCleared,
+                    geolocationCleared = geolocationCleared
+                )
+            )
         }
-    }.onFailure { onResult(SessionRules.clearSessionMessage(false)) }
+    }.onFailure {
+        deliver(SessionRules.clearSessionMessage(
+            cookiesRemoved = false,
+            webStorageCleared = false,
+            geolocationCleared = false
+        ))
+    }
 }
 
 // MULTI_PROFILE dicek runtime via WebViewFeature sebelum dipakai; JavaScript
