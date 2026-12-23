@@ -92,6 +92,26 @@ object AccountRules {
     }
 
     fun profileNameFor(accountId: String): String = "multimuse_$accountId"
+
+    /**
+     * Ganti label (Task 003): hanya label yang berubah. Id lokal, karakter,
+     * createdAt, dan lastOpenedAt dipertahankan agar identitas akun dan
+     * profil WebView-nya konsisten. Null bila label tidak valid.
+     */
+    fun renamed(account: AccountEntity, rawLabel: String): AccountEntity? =
+        validateLabel(rawLabel)?.let { account.copy(label = it) }
+
+    /**
+     * Pilihan akun setelah penghapusan: tetap pada akun terpilih bila yang
+     * dihapus akun lain; bila akun terpilih yang dihapus, pindah ke akun
+     * tersisa pertama, atau null bila tidak ada akun tersisa.
+     */
+    fun selectionAfterDelete(
+        accounts: List<AccountEntity>, deletedId: String, selectedId: String?
+    ): String? = when {
+        selectedId != null && selectedId != deletedId -> selectedId
+        else -> accounts.firstOrNull { it.id != deletedId }?.id
+    }
 }
 
 /** Aturan murni Dashboard Task 002: grid kantor + status jujur dari data lokal. */

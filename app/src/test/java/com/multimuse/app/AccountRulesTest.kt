@@ -22,6 +22,33 @@ class AccountRulesTest {
         assertEquals(1, AccountRules.nextCharacterIndex(existing, 8))
     }
 
+    @Test fun gantiLabelIdentitasTetap() {
+        val a = AccountEntity(id = "aaa", label = "Lama", characterIndex = 3,
+            createdAt = 111L, lastOpenedAt = 222L)
+        val r = AccountRules.renamed(a, "  Baru  ")!!
+        assertEquals("Baru", r.label)
+        assertEquals("aaa", r.id)
+        assertEquals(3, r.characterIndex)
+        assertEquals(111L, r.createdAt)
+        assertEquals(222L, r.lastOpenedAt)
+        assertEquals(a.webProfileName, r.webProfileName)
+        assertNull(AccountRules.renamed(a, "   "))
+        assertNull(AccountRules.renamed(a, "x".repeat(41)))
+    }
+
+    @Test fun pilihanSetelahHapus() {
+        val a = AccountEntity(id = "a", label = "A", characterIndex = 0)
+        val b = AccountEntity(id = "b", label = "B", characterIndex = 1)
+        val c = AccountEntity(id = "c", label = "C", characterIndex = 2)
+        val all = listOf(a, b, c)
+        // Hapus akun lain: pilihan tidak berubah.
+        assertEquals("b", AccountRules.selectionAfterDelete(all, "a", "b"))
+        // Hapus akun terpilih: pindah ke tersisa pertama.
+        assertEquals("a", AccountRules.selectionAfterDelete(all, "b", "b"))
+        // Hapus satu-satunya akun: tidak ada pilihan.
+        assertNull(AccountRules.selectionAfterDelete(listOf(a), "a", "a"))
+    }
+
     @Test fun profilWebBedaPerAkun() {
         val a = AccountEntity(id = "aaa", label = "A", characterIndex = 0)
         val b = AccountEntity(id = "bbb", label = "B", characterIndex = 1)

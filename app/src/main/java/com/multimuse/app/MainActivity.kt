@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -94,7 +95,23 @@ class MainActivity : ComponentActivity() {
 private fun MultiMuseApp(dao: MultiMuseDao) {
     val accounts by dao.observeAccounts().collectAsState(initial = emptyList())
     var tab by remember { mutableIntStateOf(0) }
-    var selectedId by remember { mutableStateOf<String?>(null) }
+    // Pilihan akun konsisten setelah aplikasi ditutup (Task 003): yang
+    // disimpan hanya id lokal akun, bukan password/cookie/token.
+    val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences("multimuse_ui", android.content.Context.MODE_PRIVATE)
+    }
+    var selectedId by remember {
+        mutableStateOf(prefs.getString("selected_account_id", null))
+    }
+    fun selectAccount(id: String?) {
+        selectedId = id
+        prefs.edit().apply {
+            if (id == null) remove("selected_account_id")
+            else putString("selected_account_id", id)
+        }.apply()
+    }
+    // Id tersimpan hanya dipakai bila akunnya masih ada.
     val selected = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
 
     Scaffold(
@@ -110,10 +127,10 @@ private fun MultiMuseApp(dao: MultiMuseDao) {
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
                 0 -> Dashboard(dao, accounts, selected?.id,
-                    onSelect = { selectedId = it },
-                    onOpen = { selectedId = it; tab = 2 })
-                1 -> MultiChat(dao, accounts) { selectedId = it; tab = 2 }
-                else -> PrivateChat(dao, accounts, selected) { selectedId = it }
+                    onSelect = { selectAccount(it.ifEmpty { null }) },
+                    onOpen = { selectAccount(it); tab = 2 })
+                1 -> MultiChat(dao, accounts) { selectAccount(it); tab = 2 }
+                else -> PrivateChat(dao, accounts, selected) { selectAccount(it) }
             }
         }
     }
@@ -129,6 +146,9 @@ private fun Dashboard(
     var label by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<AccountEntity?>(null) }
+    var pendingRename by remember { mutableStateOf<AccountEntity?>(null) }
+    var renameLabel by remember { mutableStateOf("") }
+    var renameError by remember { mutableStateOf<String?>(null) }
     val selected = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
 
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -193,6 +213,8 @@ private fun Dashboard(
                     "dan tidak mengambil cookie.",
                 fontSize = 12.sp, color = Color(0xFF94A3B8)
             )
+            Text("${accounts.size} akun tersimpan di aplikasi ini",
+                fontSize = 12.sp, color = Color(0xFF94A3B8))
         }
         // Panel detail akun terpilih: identitas + status dari data lokal nyata saja.
         if (selected != null) item {
@@ -214,6 +236,12 @@ private fun Dashboard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onOpen(selected.id) }, Modifier.weight(1f)) {
                         Text("Buka Sesi")
+                    }
+                    OutlinedButton(onClick = {
+                        pendingRename = selected; renameLabel = selected.label; renameError = null
+                    }) {
+                        Icon(Icons.Filled.Edit, null)
+                        Text(" Ganti Nama")
                     }
                     OutlinedButton(onClick = { pendingDelete = selected }) {
                         Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
@@ -250,10 +278,34 @@ private fun Dashboard(
             confirmButton = {
                 Button(onClick = {
                     scope.launch { dao.deleteNotesFor(account.id); dao.deleteAccount(account.id) }
+                    onSelect(AccountRules.selectionAfterDelete(accounts, account.id, selectedId) ?: "")
                     pendingDelete = null
                 }) { Text("Hapus") }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Batal") } }
+        )
+    }
+
+    pendingRename?.let { account ->
+        AlertDialog(
+            onDismissRequest = { pendingRename = null },
+            title = { Text("Ganti Nama Akun") },
+            text = {
+                Column {
+                    Text("Label lokal saja yang berubah. Akun, karakter, dan sesinya tetap sama.")
+                    OutlinedTextField(renameLabel, { renameLabel = it },
+                        label = { Text("Nama akun") }, singleLine = true)
+                    renameError?.let { Text(it, color = Color(0xFFF87171)) }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val renamed = AccountRules.renamed(account, renameLabel)
+                    if (renamed == null) renameError = "Nama wajib diisi, maksimal 40 karakter."
+                    else scope.launch { dao.updateAccount(renamed); pendingRename = null }
+                }) { Text("Simpan") }
+            },
+            dismissButton = { TextButton(onClick = { pendingRename = null }) { Text("Batal") } }
         )
     }
 
