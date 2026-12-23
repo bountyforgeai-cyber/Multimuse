@@ -72,6 +72,52 @@ class SessionRulesTest {
         assertEquals(a.webProfileName,
             AccountRules.renamed(a, "Nama Lain")!!.webProfileName)
     }
+
+    // Task 004A poin 1+3: cleanup hanya mengenai akun terpilih, akun lain
+    // tetap memiliki profilnya sendiri dan tidak jadi target.
+    @Test fun cleanupHanyaProfilTerpilih() {
+        val a = AccountEntity(id = "aaa", label = "A", characterIndex = 0)
+        val b = AccountEntity(id = "bbb", label = "B", characterIndex = 1)
+        assertEquals("multimuse_aaa", SessionRules.cleanupTargetProfile(a))
+        assertEquals(false, SessionRules.cleanupTargetProfile(a) == b.webProfileName)
+        assertEquals("multimuse_bbb", SessionRules.cleanupTargetProfile(b))
+    }
+
+    // Task 004A poin 2: kegagalan ditangani jujur — logout tidak diklaim
+    // berhasil dan akun lokal tidak dihapus seolah sesi sudah bersih.
+    @Test fun kegagalanCleanupDitangani() {
+        assertEquals(true, SessionRules.clearSessionMessage(true)
+            .contains("sudah dibersihkan"))
+        assertEquals(true, SessionRules.clearSessionMessage(false)
+            .contains("belum tentu berhasil"))
+        assertEquals(false, SessionRules.shouldDeleteLocalAccount(
+            SessionRules.ProfileDeleteOutcome.FAILED))
+        assertEquals(true, SessionRules.profileDeleteFailureMessage("A")
+            .contains("TIDAK dihapus"))
+    }
+
+    // Task 004A poin 4: profil terhapus / memang tidak ada = tidak ada
+    // profil yatim, akun lokal boleh dihapus; ada tapi gagal = FAILED.
+    @Test fun hapusProfilTanpaYatim() {
+        assertEquals(SessionRules.ProfileDeleteOutcome.DELETED,
+            SessionRules.profileDeleteOutcome(profileExists = true, deleteReturned = true))
+        assertEquals(SessionRules.ProfileDeleteOutcome.DELETED,
+            SessionRules.profileDeleteOutcome(profileExists = false, deleteReturned = false))
+        assertEquals(SessionRules.ProfileDeleteOutcome.FAILED,
+            SessionRules.profileDeleteOutcome(profileExists = true, deleteReturned = false))
+        assertEquals(true, SessionRules.shouldDeleteLocalAccount(
+            SessionRules.ProfileDeleteOutcome.DELETED))
+    }
+
+    // Task 004A poin 5: tanpa multi-profile tetap aman — sesi diblokir,
+    // tidak ada profil yatim, pesan cleanup jujur.
+    @Test fun tanpaMultiProfileTetapAman() {
+        assertEquals(false, SessionRules.canOpenIsolatedSession(false))
+        assertEquals(true, SessionRules.shouldDeleteLocalAccount(
+            SessionRules.ProfileDeleteOutcome.UNSUPPORTED))
+        assertEquals(true, SessionRules.clearSessionUnsupportedMessage()
+            .contains("tidak didukung"))
+    }
 }
 
 class DashboardRulesTest {

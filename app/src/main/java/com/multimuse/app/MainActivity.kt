@@ -148,6 +148,7 @@ private fun Dashboard(
     var label by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<AccountEntity?>(null) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
     var pendingRename by remember { mutableStateOf<AccountEntity?>(null) }
     var renameLabel by remember { mutableStateOf("") }
     var renameError by remember { mutableStateOf<String?>(null) }
@@ -247,7 +248,7 @@ private fun Dashboard(
                             Icon(Icons.Filled.Edit, null)
                             Text(" Ganti Nama")
                         }
-                        OutlinedButton(onClick = { pendingDelete = selected },
+                        OutlinedButton(onClick = { pendingDelete = selected; deleteError = null },
                             Modifier.weight(1f)) {
                             Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
                             Text(" Hapus", color = Color(0xFFF87171))
@@ -279,15 +280,26 @@ private fun Dashboard(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Hapus akun ${account.label}?") },
-            text = { Text("Label akun dan catatan lokalnya dihapus dari aplikasi ini. " +
-                "Akun Muse.ai kamu sendiri tidak ikut terhapus.") },
+            text = {
+                Column {
+                    Text("Label akun dan catatan lokalnya dihapus dari aplikasi ini. " +
+                        "Akun Muse.ai kamu sendiri tidak ikut terhapus.")
+                    deleteError?.let { Text(it, color = Color(0xFFF87171)) }
+                }
+            },
             confirmButton = {
                 Button(onClick = {
-                    // Profil sesi akun ini saja ikut dihapus; akun lain tidak disentuh.
-                    deleteWebProfile(account.webProfileName)
-                    scope.launch { dao.deleteNotesFor(account.id); dao.deleteAccount(account.id) }
-                    onSelect(AccountRules.selectionAfterDelete(accounts, account.id, selectedId) ?: "")
-                    pendingDelete = null
+                    // Profil sesi akun ini saja dihapus dulu; akun lain tidak
+                    // disentuh. Bila deleteProfile gagal, akun lokal TIDAK
+                    // dihapus dan kegagalan ditampilkan (Task 004A).
+                    val outcome = deleteWebProfile(SessionRules.cleanupTargetProfile(account))
+                    if (SessionRules.shouldDeleteLocalAccount(outcome)) {
+                        scope.launch { dao.deleteNotesFor(account.id); dao.deleteAccount(account.id) }
+                        onSelect(AccountRules.selectionAfterDelete(accounts, account.id, selectedId) ?: "")
+                        pendingDelete = null; deleteError = null
+                    } else {
+                        deleteError = SessionRules.profileDeleteFailureMessage(account.label)
+                    }
                 }) { Text("Hapus") }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Batal") } }
@@ -360,29 +372,50 @@ private fun AccountPicker(accounts: List<AccountEntity>, selectedId: String?, on
     }
 }
 
-/** Hapus profil WebView satu akun (Task 004). Diam saja bila tidak didukung. */
+/**
+ * Hapus profil WebView satu akun (Task 004/004A). Hasil deleteProfile tidak
+ * diabaikan: profil yang tidak ada = DELETED (tidak ada yang yatim), API
+ * mengembalikan false / melempar = FAILED, tanpa multi-profile =
+ * UNSUPPORTED (sesi tidak pernah dibuka, tidak ada profil).
+ */
 @SuppressLint("RequiresFeature")
-private fun deleteWebProfile(profileName: String) {
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-        runCatching { ProfileStore.getInstance().deleteProfile(profileName) }
+private fun deleteWebProfile(profileName: String): SessionRules.ProfileDeleteOutcome {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        return SessionRules.ProfileDeleteOutcome.UNSUPPORTED
     }
+    return runCatching {
+        val store = ProfileStore.getInstance()
+        val exists = store.allProfileNames.contains(profileName)
+        val deleted = if (exists) store.deleteProfile(profileName) else false
+        SessionRules.profileDeleteOutcome(exists, deleted)
+    }.getOrElse { SessionRules.ProfileDeleteOutcome.FAILED }
 }
 
 /**
- * Logout lokal satu akun: bersihkan cookie + storage profil akun itu saja
- * lewat API resmi AndroidX WebKit. Cookie tidak dibaca/diekstrak, akun lain
- * tidak disentuh.
+ * Logout lokal satu akun (Task 004/004A): bersihkan cookie + storage + izin
+ * lokasi profil akun itu saja lewat API resmi AndroidX WebKit. Cookie tidak
+ * dibaca/diekstrak, akun lain tidak disentuh. removeAllCookies itu async:
+ * [onResult] hanya dipanggil dari callback-nya (atau kegagalan sinkron),
+ * jadi logout tidak pernah diklaim berhasil sebelum operasi selesai.
  */
 @SuppressLint("RequiresFeature")
-private fun clearWebProfileSession(profileName: String) {
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+private fun clearWebProfileSession(profileName: String, onResult: (String) -> Unit) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        onResult(SessionRules.clearSessionUnsupportedMessage())
+        return
+    }
     runCatching {
         val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
-        profile.cookieManager.removeAllCookies(null)
-        profile.cookieManager.flush()
-        profile.webStorage.deleteAllData()
-        profile.geolocationPermissions.clearAll()
-    }
+        profile.cookieManager.removeAllCookies { cookiesRemoved ->
+            // Storage + izin lokasi profil ini saja, setelah cookie selesai.
+            runCatching {
+                profile.cookieManager.flush()
+                profile.webStorage.deleteAllData()
+                profile.geolocationPermissions.clearAll()
+            }
+            onResult(SessionRules.clearSessionMessage(cookiesRemoved))
+        }
+    }.onFailure { onResult(SessionRules.clearSessionMessage(false)) }
 }
 
 // MULTI_PROFILE dicek runtime via WebViewFeature sebelum dipakai; JavaScript
@@ -397,6 +430,8 @@ private fun PrivateChat(
     val scope = rememberCoroutineScope()
     var showWeb by remember { mutableStateOf(false) }
     var confirmClearSession by remember { mutableStateOf(false) }
+    var clearingSession by remember { mutableStateOf(false) }
+    var clearSessionStatus by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf("") }
     val multiProfile = remember {
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
@@ -411,7 +446,9 @@ private fun PrivateChat(
     val notes by dao.observeNotes(selected.id).collectAsState(initial = emptyList())
 
     Column(Modifier.fillMaxSize()) {
-        AccountPicker(accounts, selected.id) { onSelect(it); showWeb = false }
+        AccountPicker(accounts, selected.id) {
+            onSelect(it); showWeb = false; clearSessionStatus = null
+        }
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             PixelCharacterView(selected.characterIndex, Modifier.size(48.dp))
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
@@ -447,22 +484,37 @@ private fun PrivateChat(
         )
         if (multiProfile) OutlinedButton(
             onClick = { confirmClearSession = true },
+            enabled = !clearingSession,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        ) { Text("Hapus Sesi Akun Ini") }
+        ) { Text(if (clearingSession) "Menghapus sesi…" else "Hapus Sesi Akun Ini") }
+        clearSessionStatus?.let {
+            Text(it, Modifier.padding(horizontal = 16.dp),
+                fontSize = 12.sp, color = Gold)
+        }
         if (confirmClearSession) AlertDialog(
-            onDismissRequest = { confirmClearSession = false },
+            onDismissRequest = { if (!clearingSession) confirmClearSession = false },
             title = { Text("Hapus sesi ${selected.label}?") },
             text = { Text("Cookie dan penyimpanan sesi akun ini saja yang dibersihkan " +
                 "(logout lokal). Sesi akun lain tidak disentuh.") },
             confirmButton = {
                 Button(onClick = {
+                    // Dialog tetap terbuka sampai callback async selesai;
+                    // status sukses/gagal baru ditampilkan dari callback.
                     showWeb = false
-                    clearWebProfileSession(selected.webProfileName)
-                    confirmClearSession = false
-                }) { Text("Hapus Sesi") }
+                    clearingSession = true
+                    clearSessionStatus = null
+                    clearWebProfileSession(SessionRules.cleanupTargetProfile(selected)) { msg ->
+                        clearingSession = false
+                        clearSessionStatus = msg
+                        confirmClearSession = false
+                    }
+                }, enabled = !clearingSession) {
+                    Text(if (clearingSession) "Menghapus…" else "Hapus Sesi")
+                }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClearSession = false }) { Text("Batal") }
+                TextButton(onClick = { confirmClearSession = false },
+                    enabled = !clearingSession) { Text("Batal") }
             }
         )
         if (showWeb && SessionRules.canOpenIsolatedSession(multiProfile)) {

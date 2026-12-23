@@ -114,7 +114,7 @@ object AccountRules {
     }
 }
 
-/** Aturan murni sesi login Task 004. */
+/** Aturan murni sesi login Task 004 + cleanup Task 004A. */
 object SessionRules {
     /**
      * Sesi WebView hanya boleh dibuka bila multi-profile didukung perangkat.
@@ -123,6 +123,52 @@ object SessionRules {
      */
     fun canOpenIsolatedSession(multiProfileSupported: Boolean): Boolean =
         multiProfileSupported
+
+    /** Hasil penghapusan profil WebView satu akun (Task 004A). */
+    enum class ProfileDeleteOutcome { DELETED, FAILED, UNSUPPORTED }
+
+    /**
+     * Target cleanup HANYA profil akun terpilih; profil akun lain tidak
+     * pernah masuk daftar target.
+     */
+    fun cleanupTargetProfile(account: AccountEntity): String = account.webProfileName
+
+    /**
+     * Akun lokal hanya boleh dihapus bila profilnya benar terhapus, atau
+     * perangkat tidak mendukung multi-profile (sesi memang tidak pernah
+     * dibuka, jadi tidak ada profil yang bisa yatim). Kegagalan
+     * deleteProfile = akun lokal dipertahankan, bukan dihapus diam-diam
+     * seolah sesi sudah bersih.
+     */
+    fun shouldDeleteLocalAccount(outcome: ProfileDeleteOutcome): Boolean =
+        outcome != ProfileDeleteOutcome.FAILED
+
+    /** Profil yang tidak ada = tidak ada yang yatim; ada tapi gagal = FAILED. */
+    fun profileDeleteOutcome(
+        profileExists: Boolean, deleteReturned: Boolean
+    ): ProfileDeleteOutcome = when {
+        !profileExists -> ProfileDeleteOutcome.DELETED
+        deleteReturned -> ProfileDeleteOutcome.DELETED
+        else -> ProfileDeleteOutcome.FAILED
+    }
+
+    fun profileDeleteFailureMessage(label: String): String =
+        "Profil sesi $label gagal dihapus, jadi akun lokal TIDAK dihapus. " +
+            "Coba lagi; sesi akun lain tidak disentuh."
+
+    /**
+     * Pesan hasil hapus sesi: sukses hanya diklaim setelah callback
+     * removeAllCookies mengonfirmasi; gagal/tidak terkonfirmasi dilaporkan
+     * apa adanya, bukan dianggap logout berhasil.
+     */
+    fun clearSessionMessage(cookiesRemoved: Boolean): String =
+        if (cookiesRemoved) "Sesi akun ini sudah dibersihkan (logout lokal)."
+        else "Penghapusan cookie tidak terkonfirmasi berhasil. " +
+            "Logout lokal belum tentu berhasil — coba lagi."
+
+    fun clearSessionUnsupportedMessage(): String =
+        "Multi-profile tidak didukung perangkat ini, jadi tidak ada sesi " +
+            "terpisah yang dibersihkan."
 }
 
 /** Aturan murni Dashboard Task 002: grid kantor + status jujur dari data lokal. */
