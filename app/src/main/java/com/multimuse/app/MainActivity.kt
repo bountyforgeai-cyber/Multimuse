@@ -232,20 +232,24 @@ private fun Dashboard(
                             fontSize = 12.sp, color = Color(0xFF94A3B8))
                     }
                 }
-                Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onOpen(selected.id) }, Modifier.weight(1f)) {
+                // Dua baris agar tombol tidak terjepit di layar sempit.
+                Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onOpen(selected.id) }, Modifier.fillMaxWidth()) {
                         Text("Buka Sesi")
                     }
-                    OutlinedButton(onClick = {
-                        pendingRename = selected; renameLabel = selected.label; renameError = null
-                    }) {
-                        Icon(Icons.Filled.Edit, null)
-                        Text(" Ganti Nama")
-                    }
-                    OutlinedButton(onClick = { pendingDelete = selected }) {
-                        Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
-                        Text(" Hapus", color = Color(0xFFF87171))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            pendingRename = selected; renameLabel = selected.label; renameError = null
+                        }, Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Edit, null)
+                            Text(" Ganti Nama")
+                        }
+                        OutlinedButton(onClick = { pendingDelete = selected },
+                            Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
+                            Text(" Hapus", color = Color(0xFFF87171))
+                        }
                     }
                 }
             }
