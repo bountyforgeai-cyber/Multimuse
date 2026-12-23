@@ -114,6 +114,17 @@ object AccountRules {
     }
 }
 
+/** Aturan murni sesi login Task 004. */
+object SessionRules {
+    /**
+     * Sesi WebView hanya boleh dibuka bila multi-profile didukung perangkat.
+     * Tanpa itu WebView memakai profil default bersama dan sesi antar akun
+     * bisa tercampur, jadi lebih aman diblokir daripada dibuka.
+     */
+    fun canOpenIsolatedSession(multiProfileSupported: Boolean): Boolean =
+        multiProfileSupported
+}
+
 /** Aturan murni Dashboard Task 002: grid kantor + status jujur dari data lokal. */
 object DashboardRules {
     /** Kolom meja kantor mengikuti lebar layar; sempit tetap terbaca. */

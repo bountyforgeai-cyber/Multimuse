@@ -57,6 +57,23 @@ class AccountRulesTest {
     }
 }
 
+class SessionRulesTest {
+    @Test fun sesiHanyaBilaMultiProfileDidukung() {
+        // Tanpa multi-profile sesi diblokir agar tidak tercampur profil bersama.
+        assertEquals(false, SessionRules.canOpenIsolatedSession(false))
+        assertEquals(true, SessionRules.canOpenIsolatedSession(true))
+    }
+
+    @Test fun profilStabilDariIdBukanLabel() {
+        val a = AccountEntity(id = "aaa", label = "Sama", characterIndex = 0)
+        val b = AccountEntity(id = "bbb", label = "Sama", characterIndex = 1)
+        // Label sama pun profil tetap beda; rename tidak mengubah profil.
+        assertEquals(false, a.webProfileName == b.webProfileName)
+        assertEquals(a.webProfileName,
+            AccountRules.renamed(a, "Nama Lain")!!.webProfileName)
+    }
+}
+
 class DashboardRulesTest {
     @Test fun kolomGridResponsif() {
         assertEquals(2, DashboardRules.columnsForWidthDp(320))

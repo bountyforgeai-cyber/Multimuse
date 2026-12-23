@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -48,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -281,6 +283,8 @@ private fun Dashboard(
                 "Akun Muse.ai kamu sendiri tidak ikut terhapus.") },
             confirmButton = {
                 Button(onClick = {
+                    // Profil sesi akun ini saja ikut dihapus; akun lain tidak disentuh.
+                    deleteWebProfile(account.webProfileName)
                     scope.launch { dao.deleteNotesFor(account.id); dao.deleteAccount(account.id) }
                     onSelect(AccountRules.selectionAfterDelete(accounts, account.id, selectedId) ?: "")
                     pendingDelete = null
@@ -356,6 +360,31 @@ private fun AccountPicker(accounts: List<AccountEntity>, selectedId: String?, on
     }
 }
 
+/** Hapus profil WebView satu akun (Task 004). Diam saja bila tidak didukung. */
+@SuppressLint("RequiresFeature")
+private fun deleteWebProfile(profileName: String) {
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        runCatching { ProfileStore.getInstance().deleteProfile(profileName) }
+    }
+}
+
+/**
+ * Logout lokal satu akun: bersihkan cookie + storage profil akun itu saja
+ * lewat API resmi AndroidX WebKit. Cookie tidak dibaca/diekstrak, akun lain
+ * tidak disentuh.
+ */
+@SuppressLint("RequiresFeature")
+private fun clearWebProfileSession(profileName: String) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+    runCatching {
+        val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
+        profile.cookieManager.removeAllCookies(null)
+        profile.cookieManager.flush()
+        profile.webStorage.deleteAllData()
+        profile.geolocationPermissions.clearAll()
+    }
+}
+
 // MULTI_PROFILE dicek runtime via WebViewFeature sebelum dipakai; JavaScript
 // wajib untuk muse.ai di WebView sesi pengguna sendiri.
 @SuppressLint("RequiresFeature", "SetJavaScriptEnabled")
@@ -367,6 +396,7 @@ private fun PrivateChat(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showWeb by remember { mutableStateOf(false) }
+    var confirmClearSession by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     val multiProfile = remember {
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
@@ -392,34 +422,86 @@ private fun PrivateChat(
             }
         }
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Tanpa multi-profile, WebView akan memakai profil bersama dan sesi
+            // bisa tercampur: tombol dinonaktifkan, bukan dibuka diam-diam.
             Button(onClick = {
                 showWeb = true
                 scope.launch { dao.updateAccount(selected.copy(lastOpenedAt = System.currentTimeMillis())) }
-            }, modifier = Modifier.weight(1f)) { Text("Buka Sesi Muse") }
+            }, enabled = SessionRules.canOpenIsolatedSession(multiProfile),
+                modifier = Modifier.weight(1f)) { Text("Buka Sesi Muse") }
             OutlinedButton(onClick = {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MUSE_URL)))
             }) { Icon(Icons.Filled.OpenInBrowser, null); Text(" Browser") }
         }
         Text(
-            "Login dilakukan kamu sendiri. Jika Muse.ai menolak login di WebView, " +
-                "pakai tombol Browser (browser resmi) — tapi browser tidak memisahkan sesi antar akun.",
+            if (multiProfile)
+                "Login dilakukan kamu sendiri di halaman Muse.ai resmi, di profil " +
+                    "terpisah akun ini. Jika Muse.ai menolak login di WebView, pakai " +
+                    "tombol Browser — tapi browser tidak memisahkan sesi antar akun."
+            else
+                "Perangkat ini tidak mendukung profil WebView terpisah, jadi sesi di " +
+                    "dalam aplikasi diblokir agar login antar akun tidak tercampur. " +
+                    "Fallback: tombol Browser (browser resmi), tapi sesi browser " +
+                    "tidak terpisah antar akun.",
             Modifier.padding(horizontal = 16.dp), fontSize = 12.sp, color = Color(0xFF94A3B8)
         )
-        if (showWeb) {
+        if (multiProfile) OutlinedButton(
+            onClick = { confirmClearSession = true },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        ) { Text("Hapus Sesi Akun Ini") }
+        if (confirmClearSession) AlertDialog(
+            onDismissRequest = { confirmClearSession = false },
+            title = { Text("Hapus sesi ${selected.label}?") },
+            text = { Text("Cookie dan penyimpanan sesi akun ini saja yang dibersihkan " +
+                "(logout lokal). Sesi akun lain tidak disentuh.") },
+            confirmButton = {
+                Button(onClick = {
+                    showWeb = false
+                    clearWebProfileSession(selected.webProfileName)
+                    confirmClearSession = false
+                }) { Text("Hapus Sesi") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearSession = false }) { Text("Batal") }
+            }
+        )
+        if (showWeb && SessionRules.canOpenIsolatedSession(multiProfile)) {
             // key per akun: WebView baru tiap pindah akun, profil tidak tercampur.
             androidx.compose.runtime.key(selected.id) {
+                var webView by remember { mutableStateOf<WebView?>(null) }
+                // Pindah akun / keluar layar: flush cookie profil ini lalu
+                // hancurkan WebView-nya agar tidak ada sesi nyangkut.
+                DisposableEffect(selected.id) {
+                    onDispose {
+                        runCatching {
+                            ProfileStore.getInstance()
+                                .getOrCreateProfile(selected.webProfileName)
+                                .cookieManager.flush()
+                        }
+                        webView?.apply { stopLoading(); destroy() }
+                        webView = null
+                    }
+                }
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
-                            if (multiProfile) {
-                                ProfileStore.getInstance()
-                                    .getOrCreateProfile(selected.webProfileName)
-                                WebViewCompat.setProfile(this, selected.webProfileName)
-                            }
+                            // Profil per ID akun dipasang sebelum load apa pun.
+                            val profile = ProfileStore.getInstance()
+                                .getOrCreateProfile(selected.webProfileName)
+                            WebViewCompat.setProfile(this, selected.webProfileName)
+                            // Cookie hanya di profil akun ini; pihak ketiga
+                            // diizinkan di profil ini untuk redirect login resmi.
+                            profile.cookieManager.setAcceptCookie(true)
+                            profile.cookieManager.setAcceptThirdPartyCookies(this, true)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.mixedContentMode =
+                                WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             webViewClient = WebViewClient()
                             loadUrl(MUSE_URL)
+                            webView = this
                         }
                     },
                     modifier = Modifier.fillMaxWidth().weight(1f).padding(16.dp)
