@@ -193,6 +193,44 @@ object SessionRules {
             "terpisah yang dibersihkan."
 }
 
+/** Aturan murni Private Chat Task 005. */
+object PrivateChatRules {
+    const val MUSE_URL = "https://muse.ai/"
+
+    /** Catatan lokal TIDAK PERNAH disebut riwayat percakapan Muse. */
+    const val NOTES_HEADING =
+        "Catatan lokal akun ini — bukan riwayat percakapan Muse"
+
+    enum class NavigationAction { LOAD_IN_WEBVIEW, OPEN_EXTERNAL, BLOCK }
+
+    /**
+     * Hanya http/https (dan about:blank untuk popup) dimuat di WebView sesi.
+     * mailto/tel/sms diserahkan ke aplikasi resmi perangkat. Skema lain
+     * (file, content, javascript, data, intent, blob) diblokir agar halaman
+     * tidak bisa membuka jalur lokal/tidak resmi dari dalam sesi.
+     */
+    fun navigationAction(url: String?): NavigationAction {
+        val scheme = url?.substringBefore(':', "")?.lowercase().orEmpty()
+        return when (scheme) {
+            "https", "http", "about" -> NavigationAction.LOAD_IN_WEBVIEW
+            "mailto", "tel", "sms" -> NavigationAction.OPEN_EXTERNAL
+            else -> NavigationAction.BLOCK
+        }
+    }
+
+    /** Pesan error halaman tanpa membocorkan URL/token apa pun. */
+    fun pageErrorMessage(httpStatus: Int? = null): String =
+        if (httpStatus != null)
+            "Halaman Muse.ai membalas HTTP $httpStatus. Login belum " +
+                "terverifikasi — coba Muat Ulang atau tombol Browser."
+        else
+            "Halaman Muse.ai gagal dimuat (jaringan/WebView). Login belum " +
+                "terverifikasi — coba Muat Ulang atau tombol Browser."
+
+    fun blockedNavigationMessage(): String =
+        "Tautan dengan skema tidak didukung diblokir demi keamanan sesi."
+}
+
 /** Aturan murni Dashboard Task 002: grid kantor + status jujur dari data lokal. */
 object DashboardRules {
     /** Kolom meja kantor mengikuti lebar layar; sempit tetap terbaca. */

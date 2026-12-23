@@ -4,14 +4,22 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Message
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -50,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,10 +81,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.launch
 
-private const val MUSE_URL = "https://muse.ai/"
+private const val MUSE_URL = PrivateChatRules.MUSE_URL
 
 private val Gold = Color(0xFFF5C542)
 private val Navy = Color(0xFF10141F)
@@ -358,15 +371,24 @@ private fun Dashboard(
 
 @Composable
 private fun AccountPicker(accounts: List<AccountEntity>, selectedId: String?, onSelect: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         accounts.forEach { account ->
-            Box(Modifier.size(52.dp)
-                .border(if (account.id == selectedId) 3.dp else 1.dp,
-                    if (account.id == selectedId) Gold else Color(0xFF334155))
-                .background(Panel).clickable { onSelect(account.id) },
-                contentAlignment = Alignment.Center) {
+            val isSelected = account.id == selectedId
+            Column(Modifier.size(width = 68.dp, height = 76.dp)
+                .border(if (isSelected) 3.dp else 1.dp,
+                    if (isSelected) Gold else Color(0xFF334155))
+                .background(Panel).clickable { onSelect(account.id) }
+                .semantics {
+                    contentDescription = "Pilih akun ${account.label} untuk Private Chat"
+                }
+                .padding(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
                 PixelCharacterView(account.characterIndex, Modifier.size(44.dp))
+                Text(account.label, fontSize = 11.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    color = if (isSelected) Gold else Color(0xFFF5EFE0))
             }
         }
     }
@@ -453,7 +475,11 @@ private fun PrivateChat(
     var confirmClearSession by remember { mutableStateOf(false) }
     var clearingSession by remember { mutableStateOf(false) }
     var clearSessionStatus by remember { mutableStateOf<String?>(null) }
-    var note by remember { mutableStateOf("") }
+    var note by remember(selected?.id) { mutableStateOf("") }
+    var browserError by remember { mutableStateOf<String?>(null) }
+    // Pindah akun dari jalur mana pun: sesi akun lama ditutup, pemetaan
+    // profil akun baru tidak pernah memakai WebView akun sebelumnya.
+    LaunchedEffect(selected?.id) { showWeb = false; clearSessionStatus = null }
     val multiProfile = remember {
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
     }
@@ -488,7 +514,11 @@ private fun PrivateChat(
             }, enabled = SessionRules.canOpenIsolatedSession(multiProfile),
                 modifier = Modifier.weight(1f)) { Text("Buka Sesi Muse") }
             OutlinedButton(onClick = {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MUSE_URL)))
+                browserError = runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MUSE_URL)))
+                }.exceptionOrNull()?.let {
+                    "Browser resmi tidak bisa dibuka di perangkat ini."
+                }
             }) { Icon(Icons.Filled.OpenInBrowser, null); Text(" Browser") }
         }
         Text(
@@ -508,6 +538,10 @@ private fun PrivateChat(
             enabled = !clearingSession,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         ) { Text(if (clearingSession) "Menghapus sesi…" else "Hapus Sesi Akun Ini") }
+        browserError?.let {
+            Text(it, Modifier.padding(horizontal = 16.dp),
+                fontSize = 12.sp, color = Color(0xFFF87171))
+        }
         clearSessionStatus?.let {
             Text(it, Modifier.padding(horizontal = 16.dp),
                 fontSize = 12.sp, color = Gold)
@@ -542,17 +576,70 @@ private fun PrivateChat(
             // key per akun: WebView baru tiap pindah akun, profil tidak tercampur.
             androidx.compose.runtime.key(selected.id) {
                 var webView by remember { mutableStateOf<WebView?>(null) }
-                // Pindah akun / keluar layar: flush cookie profil ini lalu
-                // hancurkan WebView-nya agar tidak ada sesi nyangkut.
-                DisposableEffect(selected.id) {
+                var progress by remember { mutableIntStateOf(0) }
+                var pageError by remember { mutableStateOf<String?>(null) }
+                var canGoBack by remember { mutableStateOf(false) }
+                val lifecycleOwner = context as? LifecycleOwner
+                // Lifecycle: pause/resume WebView mengikuti Activity;
+                // keluar layar/pindah akun flush cookie profil ini lalu
+                // WebView dihancurkan agar tidak ada sesi nyangkut.
+                DisposableEffect(selected.id, lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_PAUSE -> webView?.onPause()
+                            Lifecycle.Event.ON_RESUME -> webView?.onResume()
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner?.lifecycle?.addObserver(observer)
                     onDispose {
+                        lifecycleOwner?.lifecycle?.removeObserver(observer)
                         runCatching {
                             ProfileStore.getInstance()
                                 .getOrCreateProfile(selected.webProfileName)
                                 .cookieManager.flush()
                         }
-                        webView?.apply { stopLoading(); destroy() }
+                        webView?.apply {
+                            stopLoading()
+                            (parent as? android.view.ViewGroup)?.removeView(this)
+                            destroy()
+                        }
                         webView = null
+                    }
+                }
+                BackHandler(enabled = canGoBack) { webView?.goBack() }
+                Row(Modifier.padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { webView?.goBack() }, enabled = canGoBack) {
+                        Text("Kembali")
+                    }
+                    OutlinedButton(onClick = { pageError = null; webView?.reload() }) {
+                        Text("Muat Ulang")
+                    }
+                    OutlinedButton(onClick = { showWeb = false }) { Text("Tutup Sesi") }
+                }
+                Text(
+                    "Sesi ${selected.label} di muse.ai resmi. Halaman terbuka " +
+                        "bukan bukti login berhasil — aplikasi tidak memeriksa " +
+                        "atau menyimpan kredensial kamu.",
+                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    fontSize = 12.sp, color = Color(0xFF94A3B8)
+                )
+                if (progress in 1..99) LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    color = Gold
+                )
+                pageError?.let { error ->
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(error, Modifier.weight(1f), fontSize = 12.sp,
+                            color = Color(0xFFF87171))
+                        TextButton(onClick = { pageError = null; webView?.reload() }) {
+                            Text("Coba Lagi")
+                        }
                     }
                 }
                 AndroidView(
@@ -572,7 +659,97 @@ private fun PrivateChat(
                             settings.allowContentAccess = false
                             settings.mixedContentMode =
                                 WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            webViewClient = WebViewClient()
+                            // Popup login resmi (window.open) dimuat di
+                            // WebView sesi yang sama, bukan jendela baru
+                            // berprofil bersama.
+                            settings.setSupportMultipleWindows(true)
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                                    progress = newProgress
+                                    canGoBack = view.canGoBack()
+                                }
+                                override fun onCreateWindow(
+                                    view: WebView, isDialog: Boolean,
+                                    isUserGesture: Boolean, resultMsg: Message
+                                ): Boolean {
+                                    val popup = WebView(ctx)
+                                    popup.webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(
+                                            v: WebView, request: WebResourceRequest
+                                        ): Boolean {
+                                            val url = request.url.toString()
+                                            if (PrivateChatRules.navigationAction(url) ==
+                                                PrivateChatRules.NavigationAction.LOAD_IN_WEBVIEW
+                                            ) view.loadUrl(url)
+                                            return true
+                                        }
+                                    }
+                                    val transport = resultMsg.obj as WebView.WebViewTransport
+                                    transport.webView = popup
+                                    resultMsg.sendToTarget()
+                                    return true
+                                }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView, request: WebResourceRequest
+                                ): Boolean {
+                                    val url = request.url.toString()
+                                    return when (PrivateChatRules.navigationAction(url)) {
+                                        PrivateChatRules.NavigationAction.LOAD_IN_WEBVIEW -> false
+                                        PrivateChatRules.NavigationAction.OPEN_EXTERNAL -> {
+                                            runCatching {
+                                                ctx.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                            true
+                                        }
+                                        PrivateChatRules.NavigationAction.BLOCK -> {
+                                            pageError =
+                                                PrivateChatRules.blockedNavigationMessage()
+                                            true
+                                        }
+                                    }
+                                }
+                                override fun onPageStarted(
+                                    view: WebView, url: String?, favicon: android.graphics.Bitmap?
+                                ) { progress = 1; pageError = null }
+                                override fun onPageFinished(view: WebView, url: String?) {
+                                    progress = 100
+                                    canGoBack = view.canGoBack()
+                                }
+                                override fun onReceivedError(
+                                    view: WebView, request: WebResourceRequest,
+                                    error: WebResourceError
+                                ) {
+                                    if (request.isForMainFrame) {
+                                        progress = 100
+                                        pageError = PrivateChatRules.pageErrorMessage()
+                                    }
+                                }
+                                override fun onReceivedHttpError(
+                                    view: WebView, request: WebResourceRequest,
+                                    errorResponse: WebResourceResponse
+                                ) {
+                                    if (request.isForMainFrame &&
+                                        errorResponse.statusCode >= 400) {
+                                        pageError = PrivateChatRules.pageErrorMessage(
+                                            errorResponse.statusCode)
+                                    }
+                                }
+                            }
+                            // Unduhan diserahkan ke browser resmi tanpa
+                            // membawa cookie sesi dari aplikasi.
+                            setDownloadListener { url, _, _, _, _ ->
+                                if (PrivateChatRules.navigationAction(url) ==
+                                    PrivateChatRules.NavigationAction.LOAD_IN_WEBVIEW) {
+                                    runCatching {
+                                        ctx.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                }
+                            }
                             loadUrl(MUSE_URL)
                             webView = this
                         }
@@ -585,8 +762,12 @@ private fun PrivateChat(
             LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
-                    Text("Riwayat lokal akun ini (catatan kamu, bukan balasan Muse)",
+                    Text(PrivateChatRules.NOTES_HEADING,
                         fontWeight = FontWeight.Bold, color = Gold)
+                }
+                if (notes.isEmpty()) item {
+                    Text("Belum ada catatan lokal untuk akun ini.",
+                        fontSize = 12.sp, color = Color(0xFF94A3B8))
                 }
                 items(notes, key = { it.id }) { n ->
                     Card(colors = CardDefaults.cardColors(containerColor = Panel),

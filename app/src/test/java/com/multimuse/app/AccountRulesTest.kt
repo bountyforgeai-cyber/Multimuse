@@ -173,3 +173,36 @@ class DashboardRulesTest {
         assertEquals("Bot", PIXEL_CHARACTERS[b.characterIndex].name)
     }
 }
+
+class PrivateChatRulesTest {
+    @Test fun hanyaWebDimuatDiSesi() {
+        assertEquals(PrivateChatRules.NavigationAction.LOAD_IN_WEBVIEW,
+            PrivateChatRules.navigationAction("https://muse.ai/"))
+        assertEquals(PrivateChatRules.NavigationAction.LOAD_IN_WEBVIEW,
+            PrivateChatRules.navigationAction(PrivateChatRules.MUSE_URL))
+        assertEquals(PrivateChatRules.NavigationAction.OPEN_EXTERNAL,
+            PrivateChatRules.navigationAction("mailto:halo@example.com"))
+        // Skema lokal/tidak resmi diblokir dari dalam sesi.
+        for (url in listOf("file:///data/x", "content://x", "javascript:alert(1)",
+            "data:text/html,x", "intent://x", "blob:https://muse.ai/x", "", null)) {
+            assertEquals(PrivateChatRules.NavigationAction.BLOCK,
+                PrivateChatRules.navigationAction(url))
+        }
+    }
+
+    @Test fun catatanBukanRiwayatClaude() {
+        assertEquals(true, PrivateChatRules.NOTES_HEADING
+            .contains("bukan riwayat percakapan Muse"))
+        assertEquals(false, PrivateChatRules.NOTES_HEADING
+            .startsWith("Riwayat"))
+    }
+
+    @Test fun pesanErrorTanpaKlaimLogin() {
+        assertEquals(true, PrivateChatRules.pageErrorMessage()
+            .contains("Login belum terverifikasi"))
+        assertEquals(true, PrivateChatRules.pageErrorMessage(403)
+            .contains("HTTP 403"))
+        assertEquals(true, PrivateChatRules.pageErrorMessage(403)
+            .contains("belum terverifikasi"))
+    }
+}
