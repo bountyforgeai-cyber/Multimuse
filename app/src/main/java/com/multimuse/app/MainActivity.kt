@@ -1,0 +1,356 @@
+package com.multimuse.app
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.launch
+
+private const val MUSE_URL = "https://muse.ai/"
+
+private val Gold = Color(0xFFF5C542)
+private val Navy = Color(0xFF10141F)
+private val Panel = Color(0xFF1B2340)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val dao = MultiMuseDb.get(this).dao()
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Gold, background = Navy, surface = Panel,
+                onBackground = Color(0xFFF5EFE0), onSurface = Color(0xFFF5EFE0)
+            )) { MultiMuseApp(dao) }
+        }
+    }
+}
+
+@Composable
+private fun MultiMuseApp(dao: MultiMuseDao) {
+    val accounts by dao.observeAccounts().collectAsState(initial = emptyList())
+    var tab by remember { mutableIntStateOf(0) }
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    val selected = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
+
+    Scaffold(
+        containerColor = Navy,
+        bottomBar = {
+            NavigationBar(containerColor = Panel) {
+                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Filled.Home, null) }, label = { Text("Dashboard") })
+                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Filled.Groups, null) }, label = { Text("Multi Chat") })
+                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Filled.Chat, null) }, label = { Text("Private Chat") })
+            }
+        }
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            when (tab) {
+                0 -> Dashboard(dao, accounts, selected?.id,
+                    onSelect = { selectedId = it },
+                    onOpen = { selectedId = it; tab = 2 })
+                1 -> MultiChat(dao, accounts) { selectedId = it; tab = 2 }
+                else -> PrivateChat(dao, accounts, selected) { selectedId = it }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Dashboard(
+    dao: MultiMuseDao, accounts: List<AccountEntity>, selectedId: String?,
+    onSelect: (String) -> Unit, onOpen: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var showAdd by remember { mutableStateOf(false) }
+    var label by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("MULTI MUSE", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Gold)
+            Text("Kantor virtual akun Muse kamu", color = Color(0xFFCBD5E1))
+            Spacer(Modifier.height(8.dp))
+            PixelOffice(accounts, Modifier.fillMaxWidth().height(190.dp)
+                .border(2.dp, Gold).background(Panel))
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Add, null); Text(" Tambah Akun Muse")
+            }
+            Text(
+                "Login kamu lakukan sendiri di sesi akun. Aplikasi tidak meminta password " +
+                    "dan tidak mengambil cookie.",
+                fontSize = 12.sp, color = Color(0xFF94A3B8)
+            )
+        }
+        if (accounts.isEmpty()) item {
+            Text("Belum ada akun. Pencet Tambah Akun Muse buat mulai.", color = Color(0xFFCBD5E1))
+        }
+        items(accounts, key = { it.id }) { account ->
+            Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                modifier = Modifier.fillMaxWidth()
+                    .border(if (account.id == selectedId) 2.dp else 1.dp,
+                        if (account.id == selectedId) Gold else Color(0xFF334155))
+                    .clickable { onSelect(account.id) }) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PixelCharacterView(account.characterIndex, Modifier.size(64.dp))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(account.label, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text(PIXEL_CHARACTERS[account.characterIndex.mod(PIXEL_CHARACTERS.size)].name,
+                            color = Gold, fontSize = 13.sp)
+                        Text("Sesi terpisah • login sendiri", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    }
+                    OutlinedButton(onClick = { onOpen(account.id) }) { Text("Buka") }
+                    Icon(Icons.Filled.Delete, "Hapus akun",
+                        Modifier.size(28.dp).clickable {
+                            scope.launch { dao.deleteNotesFor(account.id); dao.deleteAccount(account.id) }
+                        }, tint = Color(0xFFF87171))
+                }
+            }
+        }
+    }
+
+    if (showAdd) AlertDialog(
+        onDismissRequest = { showAdd = false },
+        title = { Text("Tambah Akun Muse") },
+        text = {
+            Column {
+                Text("Kasih nama label buat akun ini. Jangan masukkan password di sini.")
+                OutlinedTextField(label, { label = it }, label = { Text("Nama akun, mis. Muse Utama") },
+                    singleLine = true)
+                error?.let { Text(it, color = Color(0xFFF87171)) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val valid = AccountRules.validateLabel(label)
+                if (valid == null) error = "Nama wajib diisi, maksimal 40 karakter."
+                else scope.launch {
+                    dao.insertAccount(AccountEntity(
+                        label = valid,
+                        characterIndex = AccountRules.nextCharacterIndex(accounts, PIXEL_CHARACTERS.size)))
+                    label = ""; error = null; showAdd = false
+                }
+            }) { Text("Simpan") }
+        },
+        dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Batal") } }
+    )
+}
+
+@Composable
+private fun AccountPicker(accounts: List<AccountEntity>, selectedId: String?, onSelect: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        accounts.forEach { account ->
+            Box(Modifier.size(52.dp)
+                .border(if (account.id == selectedId) 3.dp else 1.dp,
+                    if (account.id == selectedId) Gold else Color(0xFF334155))
+                .background(Panel).clickable { onSelect(account.id) },
+                contentAlignment = Alignment.Center) {
+                PixelCharacterView(account.characterIndex, Modifier.size(44.dp))
+            }
+        }
+    }
+}
+
+// MULTI_PROFILE dicek runtime via WebViewFeature sebelum dipakai; JavaScript
+// wajib untuk muse.ai di WebView sesi pengguna sendiri.
+@SuppressLint("RequiresFeature", "SetJavaScriptEnabled")
+@Composable
+private fun PrivateChat(
+    dao: MultiMuseDao, accounts: List<AccountEntity>,
+    selected: AccountEntity?, onSelect: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showWeb by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    val multiProfile = remember {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    }
+
+    if (selected == null) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) {
+            Text("Tambah akun dulu di Dashboard.", color = Color(0xFFCBD5E1))
+        }
+        return
+    }
+    val notes by dao.observeNotes(selected.id).collectAsState(initial = emptyList())
+
+    Column(Modifier.fillMaxSize()) {
+        AccountPicker(accounts, selected.id) { onSelect(it); showWeb = false }
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            PixelCharacterView(selected.characterIndex, Modifier.size(48.dp))
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Text(selected.label, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(if (multiProfile) "Profil WebView terpisah aktif"
+                     else "Multi-profile tidak didukung WebView perangkat ini",
+                    fontSize = 12.sp, color = Color(0xFF94A3B8))
+            }
+        }
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                showWeb = true
+                scope.launch { dao.updateAccount(selected.copy(lastOpenedAt = System.currentTimeMillis())) }
+            }, modifier = Modifier.weight(1f)) { Text("Buka Sesi Muse") }
+            OutlinedButton(onClick = {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MUSE_URL)))
+            }) { Icon(Icons.Filled.OpenInBrowser, null); Text(" Browser") }
+        }
+        Text(
+            "Login dilakukan kamu sendiri. Jika Muse.ai menolak login di WebView, " +
+                "pakai tombol Browser (browser resmi) — tapi browser tidak memisahkan sesi antar akun.",
+            Modifier.padding(horizontal = 16.dp), fontSize = 12.sp, color = Color(0xFF94A3B8)
+        )
+        if (showWeb) {
+            // key per akun: WebView baru tiap pindah akun, profil tidak tercampur.
+            androidx.compose.runtime.key(selected.id) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            if (multiProfile) {
+                                ProfileStore.getInstance()
+                                    .getOrCreateProfile(selected.webProfileName)
+                                WebViewCompat.setProfile(this, selected.webProfileName)
+                            }
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            webViewClient = WebViewClient()
+                            loadUrl(MUSE_URL)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().weight(1f).padding(16.dp)
+                        .border(2.dp, Gold)
+                )
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Text("Riwayat lokal akun ini (catatan kamu, bukan balasan Muse)",
+                        fontWeight = FontWeight.Bold, color = Gold)
+                }
+                items(notes, key = { it.id }) { n ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(n.text, Modifier.padding(12.dp))
+                    }
+                }
+            }
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(note, { note = it }, Modifier.weight(1f),
+                    label = { Text("Catatan lokal") }, singleLine = true)
+                Button(onClick = {
+                    if (note.isNotBlank()) scope.launch {
+                        dao.insertNote(LocalNoteEntity(accountId = selected.id, text = note.trim()))
+                        note = ""
+                    }
+                }) { Text("Simpan") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiChat(dao: MultiMuseDao, accounts: List<AccountEntity>, onOpen: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var broadcast by remember { mutableStateOf("") }
+    var saved by remember { mutableStateOf<String?>(null) }
+
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("MULTI CHAT", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Gold)
+            Text(
+                "Jujur: belum ada API/integrasi resmi Muse.ai untuk mengirim satu pesan " +
+                    "ke banyak akun sekaligus dari aplikasi ini, jadi Multi Chat tidak dibuat " +
+                    "palsu. Yang berfungsi nyata: catatan bersama disimpan ke riwayat lokal " +
+                    "tiap akun, dan tiap sesi akun bisa dibuka bergantian dengan sesi terpisah.",
+                color = Color(0xFFCBD5E1)
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(broadcast, { broadcast = it }, Modifier.fillMaxWidth(),
+                label = { Text("Catatan untuk semua akun") })
+            Button(onClick = {
+                if (broadcast.isNotBlank() && accounts.isNotEmpty()) scope.launch {
+                    accounts.forEach {
+                        dao.insertNote(LocalNoteEntity(accountId = it.id, text = "[Multi] ${broadcast.trim()}"))
+                    }
+                    saved = "Tersimpan ke ${accounts.size} akun."
+                    broadcast = ""
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Simpan ke Semua Akun") }
+            saved?.let { Text(it, color = Gold) }
+        }
+        items(accounts, key = { it.id }) { account ->
+            Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF334155))) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PixelCharacterView(account.characterIndex, Modifier.size(56.dp))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(account.label, fontWeight = FontWeight.Bold)
+                        Text("Buka sesi untuk chat langsung di Muse.ai",
+                            fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    }
+                    OutlinedButton(onClick = { onOpen(account.id) }) { Text("Buka") }
+                }
+            }
+        }
+    }
+}

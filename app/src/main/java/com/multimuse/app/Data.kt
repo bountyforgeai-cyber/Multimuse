@@ -1,0 +1,95 @@
+package com.multimuse.app
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+import java.util.UUID
+
+/**
+ * Metadata akun lokal. TIDAK PERNAH menyimpan password/cookie/token:
+ * login dilakukan pengguna sendiri di WebView profil terpisah / browser resmi.
+ */
+@Entity(tableName = "accounts")
+data class AccountEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val label: String,
+    /** Indeks karakter pixel (0..) agar tiap akun beda tampilan. */
+    val characterIndex: Int,
+    val createdAt: Long = System.currentTimeMillis(),
+    val lastOpenedAt: Long = 0L
+) {
+    /** Nama profil WebView terisolasi untuk akun ini. */
+    val webProfileName: String get() = "multimuse_$id"
+}
+
+/** Riwayat lokal per akun (catatan pengguna). Bukan balasan Muse. */
+@Entity(tableName = "local_notes")
+data class LocalNoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountId: String,
+    val text: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface MultiMuseDao {
+    @Query("SELECT * FROM accounts ORDER BY createdAt ASC")
+    fun observeAccounts(): Flow<List<AccountEntity>>
+
+    @Insert
+    suspend fun insertAccount(account: AccountEntity)
+
+    @Update
+    suspend fun updateAccount(account: AccountEntity)
+
+    @Query("DELETE FROM accounts WHERE id = :id")
+    suspend fun deleteAccount(id: String)
+
+    @Query("SELECT * FROM local_notes WHERE accountId = :accountId ORDER BY createdAt ASC")
+    fun observeNotes(accountId: String): Flow<List<LocalNoteEntity>>
+
+    @Insert
+    suspend fun insertNote(note: LocalNoteEntity)
+
+    @Query("DELETE FROM local_notes WHERE accountId = :accountId")
+    suspend fun deleteNotesFor(accountId: String)
+}
+
+@Database(entities = [AccountEntity::class, LocalNoteEntity::class], version = 1, exportSchema = false)
+abstract class MultiMuseDb : RoomDatabase() {
+    abstract fun dao(): MultiMuseDao
+
+    companion object {
+        @Volatile private var instance: MultiMuseDb? = null
+        fun get(context: Context): MultiMuseDb = instance ?: synchronized(this) {
+            instance ?: Room.databaseBuilder(
+                context.applicationContext, MultiMuseDb::class.java, "multimuse.db"
+            ).build().also { instance = it }
+        }
+    }
+}
+
+/** Logika murni yang bisa diuji unit test. */
+object AccountRules {
+    fun validateLabel(raw: String): String? {
+        val label = raw.trim()
+        return if (label.isEmpty() || label.length > 40) null else label
+    }
+
+    /** Karakter berikutnya yang belum dipakai; berputar bila semua terpakai. */
+    fun nextCharacterIndex(existing: List<AccountEntity>, characterCount: Int): Int {
+        val used = existing.map { it.characterIndex }.toSet()
+        return (0 until characterCount).firstOrNull { it !in used }
+            ?: (existing.size % characterCount)
+    }
+
+    fun profileNameFor(accountId: String): String = "multimuse_$accountId"
+}
