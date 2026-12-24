@@ -38,6 +38,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -403,24 +409,51 @@ private fun Dashboard(
 
 @Composable
 private fun AccountPicker(accounts: List<AccountEntity>, selectedId: String?, onSelect: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-        .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        accounts.forEach { account ->
-            val isSelected = account.id == selectedId
-            Column(Modifier.size(width = 68.dp, height = 76.dp)
-                .border(if (isSelected) 3.dp else 1.dp,
-                    if (isSelected) Gold else Color(0xFF334155))
-                .background(Panel).clickable { onSelect(account.id) }
-                .semantics {
-                    contentDescription = "Pilih akun ${account.label} untuk Private Chat"
+    // Pemilih identitas ala mockup: label seksi + kartu avatar horizontal,
+    // terpilih berbingkai emas + tanda centang. Bukan status online palsu.
+    Column {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("✦ PILIH AKUN", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                color = Gold, modifier = Modifier.weight(1f))
+            Text("${accounts.size} akun", fontSize = 12.sp, color = Color(0xFF94A3B8))
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            accounts.forEach { account ->
+                val isSelected = account.id == selectedId
+                val character = PIXEL_CHARACTERS[account.characterIndex
+                    .mod(PIXEL_CHARACTERS.size)]
+                Box {
+                    Column(Modifier.size(width = 72.dp, height = 100.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) Color(0xFF2A1B4D) else Panel)
+                        .border(if (isSelected) 2.dp else 1.dp,
+                            if (isSelected) Gold else Color(0xFF334155),
+                            RoundedCornerShape(12.dp))
+                        .clickable { onSelect(account.id) }
+                        .semantics {
+                            contentDescription = "Pilih akun ${account.label} untuk Private Chat" +
+                                if (isSelected) ", terpilih" else ""
+                        }
+                        .padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        PixelCharacterView(account.characterIndex, Modifier.size(44.dp))
+                        Text(account.label, fontSize = 11.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) Gold else Color(0xFFF5EFE0))
+                        Text(character.name, fontSize = 10.sp, maxLines = 1,
+                            color = character.accent, textAlign = TextAlign.Center)
+                    }
+                    if (isSelected) Box(Modifier.align(Alignment.TopEnd).size(20.dp)
+                        .clip(RoundedCornerShape(6.dp)).background(Gold),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Check, null, tint = Color(0xFF10141F),
+                            modifier = Modifier.size(14.dp))
+                    }
                 }
-                .padding(4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                PixelCharacterView(account.characterIndex, Modifier.size(44.dp))
-                Text(account.label, fontSize = 11.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                    color = if (isSelected) Gold else Color(0xFFF5EFE0))
             }
         }
     }
@@ -535,52 +568,112 @@ private fun PrivateChat(
     val notes by dao.observeNotes(selected.id).collectAsState(initial = emptyList())
 
     Column(Modifier.fillMaxSize()) {
+        // Kepala halaman ala mockup: ikon gembok + judul dua warna.
+        // Label DEMO/online di mockup tidak disalin; ini sesi asli.
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF2A1B4D))
+                .border(1.dp, Gold, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Lock, null, tint = Gold, modifier = Modifier.size(26.dp))
+            }
+            Column(Modifier.padding(start = 10.dp)) {
+                Row {
+                    Text("Private ", fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                        color = Color(0xFFF5EFE0))
+                    Text("Chat", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Gold)
+                }
+                Text("Sesi Muse.ai asli, terpisah per akun",
+                    fontSize = 12.sp, color = Color(0xFFCBD5E1))
+            }
+        }
         AccountPicker(accounts, selected.id) {
             onSelect(it); showWeb = false; clearSessionStatus = null
         }
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            PixelCharacterView(selected.characterIndex, Modifier.size(48.dp))
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                Text(selected.label, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(if (multiProfile) "Profil WebView terpisah aktif"
-                     else "Multi-profile tidak didukung WebView perangkat ini",
-                    fontSize = 12.sp, color = Color(0xFF94A3B8))
+        // Panel identitas akun terpilih; status profil dari kemampuan nyata
+        // perangkat, bukan indikator online/login palsu.
+        val selectedCharacter = PIXEL_CHARACTERS[selected.characterIndex
+            .mod(PIXEL_CHARACTERS.size)]
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(14.dp)).background(Color(0xFF2A1B4D))
+            .border(1.dp, selectedCharacter.accent, RoundedCornerShape(14.dp))
+            .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp))
+                .background(selectedCharacter.shirt)
+                .border(2.dp, Gold, RoundedCornerShape(12.dp)).padding(3.dp)) {
+                PixelCharacterView(selected.characterIndex, Modifier.fillMaxSize())
+            }
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text("Sesi untuk", fontSize = 11.sp, color = Color(0xFFC4B5FD))
+                Text(selected.label, fontWeight = FontWeight.Bold, fontSize = 19.sp,
+                    color = Color(0xFFF5EFE0), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text(selectedCharacter.name + "  •  " +
+                    if (multiProfile) "Profil WebView terpisah aktif"
+                    else "Multi-profile tidak didukung perangkat ini",
+                    fontSize = 12.sp,
+                    color = if (multiProfile) Color(0xFF4ADE80) else Color(0xFFF87171))
             }
         }
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Tanpa multi-profile, WebView akan memakai profil bersama dan sesi
-            // bisa tercampur: tombol dinonaktifkan, bukan dibuka diam-diam.
-            Button(onClick = {
-                sessionUrl = MUSE_URL
-                showWeb = true
-                scope.launch { dao.updateAccount(selected.copy(lastOpenedAt = System.currentTimeMillis())) }
-            }, enabled = SessionRules.canOpenIsolatedSession(multiProfile),
-                modifier = Modifier.weight(1f)) { Text("Buka Sesi Muse") }
-            OutlinedButton(onClick = {
-                browserError = runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MUSE_URL)))
-                }.exceptionOrNull()?.let {
-                    "Browser resmi tidak bisa dibuka di perangkat ini."
+        if (!showWeb) {
+            Row(Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Tanpa multi-profile, WebView akan memakai profil bersama dan
+                // sesi bisa tercampur: tombol dinonaktifkan, bukan dibuka diam-diam.
+                Button(onClick = {
+                    sessionUrl = MUSE_URL
+                    showWeb = true
+                    scope.launch { dao.updateAccount(selected.copy(lastOpenedAt = System.currentTimeMillis())) }
+                }, enabled = SessionRules.canOpenIsolatedSession(multiProfile),
+                    modifier = Modifier.weight(1f)) { Text("Buka Sesi Muse") }
+                OutlinedButton(onClick = {
+                    browserError = runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MUSE_URL)))
+                    }.exceptionOrNull()?.let {
+                        "Browser resmi tidak bisa dibuka di perangkat ini."
+                    }
+                }) { Icon(Icons.Filled.OpenInBrowser, null); Text(" Browser") }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (multiProfile) {
+                Text(
+                    "Login dilakukan kamu sendiri di halaman Muse.ai resmi, di profil " +
+                        "terpisah akun ini. Area chat, input, dan tombol kirim adalah " +
+                        "WebView Muse.ai asli — bukan simulasi. Jika Muse.ai menolak " +
+                        "login di WebView, pakai tombol Browser, tapi browser tidak " +
+                        "memisahkan sesi antar akun.",
+                    Modifier.padding(horizontal = 16.dp), fontSize = 12.sp,
+                    color = Color(0xFF94A3B8))
+                OutlinedButton(
+                    onClick = { confirmClearSession = true },
+                    enabled = !clearingSession,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                ) { Text(if (clearingSession) "Menghapus sesi…" else "Hapus Sesi Akun Ini") }
+            } else {
+                // Fallback Multi-Profile ala mockup, isi jujur: sesi dalam
+                // aplikasi diblokir, browser resmi tidak memisahkan sesi.
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(14.dp)).background(Color(0xFF241447))
+                    .border(1.dp, Color(0xFF7C3AED), RoundedCornerShape(14.dp))
+                    .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.Lock, null, tint = Color(0xFFC084FC),
+                        modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("Multi-Profile Tidak Didukung", fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold, color = Color(0xFFF5EFE0),
+                        textAlign = TextAlign.Center)
+                    Text("WebView perangkat ini tidak bisa memisahkan profil per " +
+                        "akun, jadi sesi di dalam aplikasi diblokir agar login " +
+                        "antar akun tidak tercampur. Fallback: tombol Browser " +
+                        "resmi di atas, tapi sesi browser tidak terpisah antar akun.",
+                        fontSize = 12.sp, color = Color(0xFFC4B5FD),
+                        textAlign = TextAlign.Center)
                 }
-            }) { Icon(Icons.Filled.OpenInBrowser, null); Text(" Browser") }
+                Spacer(Modifier.height(8.dp))
+            }
         }
-        Text(
-            if (multiProfile)
-                "Login dilakukan kamu sendiri di halaman Muse.ai resmi, di profil " +
-                    "terpisah akun ini. Jika Muse.ai menolak login di WebView, pakai " +
-                    "tombol Browser — tapi browser tidak memisahkan sesi antar akun."
-            else
-                "Perangkat ini tidak mendukung profil WebView terpisah, jadi sesi di " +
-                    "dalam aplikasi diblokir agar login antar akun tidak tercampur. " +
-                    "Fallback: tombol Browser (browser resmi), tapi sesi browser " +
-                    "tidak terpisah antar akun.",
-            Modifier.padding(horizontal = 16.dp), fontSize = 12.sp, color = Color(0xFF94A3B8)
-        )
-        if (multiProfile) OutlinedButton(
-            onClick = { confirmClearSession = true },
-            enabled = !clearingSession,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        ) { Text(if (clearingSession) "Menghapus sesi…" else "Hapus Sesi Akun Ini") }
         browserError?.let {
             Text(it, Modifier.padding(horizontal = 16.dp),
                 fontSize = 12.sp, color = Color(0xFFF87171))
@@ -676,16 +769,26 @@ private fun PrivateChat(
                     }
                 }
                 BackHandler(enabled = canGoBack) { webView?.goBack() }
+                // Toolbar sesi ala mockup: kembali / muat ulang / tutup,
+                // semuanya mengendalikan WebView Muse.ai asli di bawah.
                 Row(Modifier.padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { webView?.goBack() }, enabled = canGoBack) {
-                        Text("Kembali")
+                    OutlinedButton(onClick = { webView?.goBack() }, enabled = canGoBack,
+                        modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.ArrowBack, null, Modifier.size(16.dp))
+                        Text(" Kembali", maxLines = 1, fontSize = 12.sp)
                     }
-                    OutlinedButton(onClick = { pageError = null; webView?.reload() }) {
-                        Text("Muat Ulang")
+                    OutlinedButton(onClick = { pageError = null; webView?.reload() },
+                        modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp))
+                        Text(" Muat Ulang", maxLines = 1, fontSize = 12.sp)
                     }
-                    OutlinedButton(onClick = { showWeb = false }) { Text("Tutup Sesi") }
+                    OutlinedButton(onClick = { showWeb = false },
+                        modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.Close, null, Modifier.size(16.dp))
+                        Text(" Tutup", maxLines = 1, fontSize = 12.sp)
+                    }
                 }
                 // Tandai Chat Ini (Task 006H): satu-satunya jalur capture,
                 // hanya saat pengguna menekan. Judul + URL aktif dari API
@@ -707,8 +810,9 @@ private fun PrivateChat(
                             bookmarkStatus = BookmarkRules.markedMessage()
                         }
                     }
-                }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text("Tandai Chat Ini")
+                }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Icon(Icons.Filled.Bookmark, null, Modifier.size(16.dp))
+                    Text(" Tandai Chat Ini")
                 }
                 bookmarkStatus?.let {
                     Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -721,17 +825,26 @@ private fun PrivateChat(
                     Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     fontSize = 12.sp, color = Color(0xFF94A3B8)
                 )
-                if (progress in 1..99) LinearProgressIndicator(
-                    progress = { progress / 100f },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    color = Gold
-                )
+                if (progress in 1..99) {
+                    Text("Memuat muse.ai… $progress%",
+                        Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                        fontSize = 12.sp, color = Color(0xFFC4B5FD))
+                    LinearProgressIndicator(
+                        progress = { progress / 100f },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        color = Gold, trackColor = Color(0xFF2A1B4D)
+                    )
+                }
                 pageError?.let { error ->
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(error, Modifier.weight(1f), fontSize = 12.sp,
-                            color = Color(0xFFF87171))
+                        Text(error, Modifier.weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF3B1220))
+                            .border(1.dp, Color(0xFFF87171), RoundedCornerShape(10.dp))
+                            .padding(8.dp),
+                            fontSize = 12.sp, color = Color(0xFFFCA5A5))
                         TextButton(onClick = { pageError = null; webView?.reload() }) {
                             Text("Coba Lagi")
                         }
@@ -955,20 +1068,182 @@ private fun MultiChat(
     val multiProfile = remember {
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
     }
+    val bookmarkedIds = bookmarks.map { it.accountId }.toSet()
 
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Kepala halaman ala mockup disetujui: ikon bubble + judul dua warna.
+        // Angka di strip hanya data lokal nyata (akun tersimpan + bookmark);
+        // label online/chat-baru di mockup DEMO tidak disalin karena palsu.
         item {
-            Text("MULTI CHAT", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Gold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF2A1B4D))
+                    .border(1.dp, Gold, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Groups, null, tint = Color(0xFFC084FC),
+                        modifier = Modifier.size(30.dp))
+                }
+                Column(Modifier.padding(start = 10.dp)) {
+                    Row {
+                        Text("Multi ", fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF5EFE0))
+                        Text("Chat", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Gold)
+                    }
+                    Text("Bookmark chat semua akun dalam satu tempat",
+                        fontSize = 12.sp, color = Color(0xFFCBD5E1))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Panel).border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("${accounts.size}", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        color = Color(0xFFC084FC))
+                    Text("Akun Tersimpan", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                }
+                Column {
+                    Text("${bookmarks.size}", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        color = Gold)
+                    Text("Ditandai", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                }
+                Column {
+                    Text(if (multiProfile) "Terpisah" else "Terbatas",
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        color = if (multiProfile) Color(0xFF4ADE80) else Color(0xFFF87171))
+                    Text("Profil Sesi", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                }
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Bookmark, null, tint = Gold, modifier = Modifier.size(20.dp))
+                Text("  " + BookmarkRules.LABEL, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold, color = Color(0xFFF5EFE0))
+            }
+            Box(Modifier.size(width = 52.dp, height = 3.dp).background(Gold))
+            Spacer(Modifier.height(6.dp))
             Text(
-                "Jujur: belum ada API/integrasi resmi Muse.ai untuk mengirim satu pesan " +
-                    "ke banyak akun sekaligus dari aplikasi ini, jadi Multi Chat tidak dibuat " +
-                    "palsu. Yang berfungsi nyata: catatan bersama disimpan ke riwayat lokal " +
-                    "tiap akun, dan tiap sesi akun bisa dibuka bergantian dengan sesi terpisah.",
-                color = Color(0xFFCBD5E1)
-            )
+                "Satu bookmark per akun dari tombol Tandai Chat Ini di Private Chat. " +
+                    "Judulnya judul halaman saat ditandai, waktunya waktu ditandai — " +
+                    "bukan waktu pesan. Balasan tetap kamu ketik sendiri di UI resmi " +
+                    "Private Chat akun pemiliknya.",
+                fontSize = 12.sp, color = Color(0xFF94A3B8))
+            if (!multiProfile) Text(
+                "Multi-profile tidak didukung perangkat ini, jadi bookmark tidak " +
+                    "dibuka lewat browser bersama agar sesi tidak tercampur.",
+                fontSize = 12.sp, color = Color(0xFFF87171))
+            if (bookmarks.isEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                // Empty state ala mockup: panel ungu + emblem bookmark pixel.
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF241447))
+                    .border(1.dp, Color(0xFF7C3AED), RoundedCornerShape(14.dp))
+                    .padding(vertical = 22.dp, horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    PixelBookmarkEmblem(Modifier.size(72.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("Belum ada bookmark", fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold, color = Color(0xFFF5EFE0))
+                    Text("Belum ada chat yang ditandai.\n" +
+                        "Buka Private Chat, masuk sesi akun, lalu tekan Tandai Chat Ini.",
+                        fontSize = 12.sp, color = Color(0xFFC4B5FD),
+                        textAlign = TextAlign.Center)
+                }
+            }
+        }
+        items(BookmarkRules.sorted(bookmarks), key = { it.accountId }) { bookmark ->
+            val account = accounts.firstOrNull { it.id == bookmark.accountId }
+            if (account != null) {
+                val restoredUrl = remember(bookmark.encryptedUrl) {
+                    BookmarkCrypto.decryptUrl(bookmark.encryptedUrl)
+                }
+                // Bubble beridentitas karakter akun pemilik: avatar berbingkai
+                // aksen, nama jelas, warna bubble konsisten dengan karakter.
+                // Isi hanya bookmark nyata Task 006H, bukan pesan palsu.
+                val character = PIXEL_CHARACTERS[account.characterIndex
+                    .mod(PIXEL_CHARACTERS.size)]
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp))
+                            .background(character.shirt)
+                            .border(2.dp, character.accent, RoundedCornerShape(12.dp))
+                            .padding(3.dp)) {
+                            PixelCharacterView(account.characterIndex, Modifier.fillMaxSize())
+                        }
+                        Text(account.label, fontSize = 10.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                            fontWeight = FontWeight.Bold, color = character.accent,
+                            modifier = Modifier.width(62.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(
+                            topStart = 2.dp, topEnd = 16.dp,
+                            bottomEnd = 16.dp, bottomStart = 16.dp))
+                        .background(character.shirt)
+                        .border(1.dp, character.accent, RoundedCornerShape(
+                            topStart = 2.dp, topEnd = 16.dp,
+                            bottomEnd = 16.dp, bottomStart = 16.dp))
+                        .padding(12.dp)) {
+                        Text(account.label + "  •  " + character.name,
+                            fontWeight = FontWeight.Bold, color = character.accent,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(6.dp))
+                        // Judul halaman bookmark di bubble aksen karakter.
+                        Box(Modifier.clip(RoundedCornerShape(12.dp))
+                            .background(character.accent)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(bookmark.title, fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold, color = Color(0xFF10141F),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(BookmarkRules.LABEL + ": " +
+                            DashboardRules.formatTime(bookmark.markedAt),
+                            fontSize = 12.sp, color = Color(0xFFCBD5E1))
+                        if (restoredUrl == null) Text(
+                            BookmarkRules.decryptFailedMessage(),
+                            fontSize = 12.sp, color = Color(0xFFF87171))
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { restoredUrl?.let { onContinue(account.id, it) } },
+                                enabled = multiProfile && restoredUrl != null,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Lanjutkan Chat", maxLines = 1) }
+                            OutlinedButton(onClick = {
+                                scope.launch { dao.deleteBookmark(account.id) }
+                            }) {
+                                Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171),
+                                    modifier = Modifier.size(16.dp))
+                                Text(" Hapus", color = Color(0xFFF87171), maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Catatan bersama dipertahankan (bukan pesan terkirim ke Muse).
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Chat, null, tint = Color(0xFFC084FC),
+                    modifier = Modifier.size(20.dp))
+                Text("  Catatan Bersama", fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold, color = Color(0xFFF5EFE0))
+            }
+            Box(Modifier.size(width = 52.dp, height = 3.dp).background(Gold))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Jujur: belum ada API/integrasi resmi Muse.ai untuk mengirim satu " +
+                    "pesan ke banyak akun sekaligus, jadi ini catatan lokal yang " +
+                    "disimpan ke tiap akun — bukan pesan terkirim.",
+                fontSize = 12.sp, color = Color(0xFF94A3B8))
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(broadcast, { broadcast = it }, Modifier.fillMaxWidth(),
                 label = { Text("Catatan untuk semua akun") })
+            Spacer(Modifier.height(8.dp))
             Button(onClick = {
                 if (broadcast.isNotBlank() && accounts.isNotEmpty()) scope.launch {
                     accounts.forEach {
@@ -981,96 +1256,60 @@ private fun MultiChat(
             saved?.let { Text(it, color = Gold) }
         }
         item {
-            Text(BookmarkRules.LABEL + " per Akun",
-                fontWeight = FontWeight.Bold, color = Gold)
-            Text(
-                "Satu bookmark per akun dari tombol Tandai Chat Ini di Private Chat. " +
-                    "Judulnya judul halaman saat ditandai, waktunya waktu ditandai — " +
-                    "bukan waktu pesan. Balasan tetap kamu ketik sendiri di UI resmi " +
-                    "Private Chat akun pemiliknya.",
-                fontSize = 12.sp, color = Color(0xFF94A3B8))
-            if (!multiProfile) Text(
-                "Multi-profile tidak didukung perangkat ini, jadi bookmark tidak " +
-                    "dibuka lewat browser bersama agar sesi tidak tercampur.",
-                fontSize = 12.sp, color = Color(0xFFF87171))
-            if (bookmarks.isEmpty()) Text(
-                "Belum ada chat ditandai. Buka Private Chat lalu tekan Tandai Chat Ini.",
-                fontSize = 12.sp, color = Color(0xFF94A3B8))
-        }
-        items(BookmarkRules.sorted(bookmarks), key = { it.accountId }) { bookmark ->
-            val account = accounts.firstOrNull { it.id == bookmark.accountId }
-            if (account != null) {
-                val restoredUrl = remember(bookmark.encryptedUrl) {
-                    BookmarkCrypto.decryptUrl(bookmark.encryptedUrl)
-                }
-                // Rev2: bubble visual beridentitas karakter akun pemilik.
-                // Isinya hanya bookmark nyata Task 006H (judul halaman +
-                // waktu ditandai), bukan pesan/cuplikan percakapan palsu.
-                val character = PIXEL_CHARACTERS[account.characterIndex
-                    .mod(PIXEL_CHARACTERS.size)]
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp))
-                            .background(Panel)
-                            .border(2.dp, character.accent, RoundedCornerShape(10.dp))
-                            .padding(3.dp)) {
-                            PixelCharacterView(account.characterIndex, Modifier.fillMaxSize())
-                        }
-                        Text(account.label, fontSize = 10.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                            color = character.accent, modifier = Modifier.width(60.dp))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(
-                            topStart = 2.dp, topEnd = 14.dp,
-                            bottomEnd = 14.dp, bottomStart = 14.dp))
-                        .background(Panel)
-                        .border(1.dp, character.accent, RoundedCornerShape(
-                            topStart = 2.dp, topEnd = 14.dp,
-                            bottomEnd = 14.dp, bottomStart = 14.dp))
-                        .padding(12.dp)) {
-                        Text(account.label + "  •  " + character.name,
-                            fontWeight = FontWeight.Bold, color = character.accent)
-                        Spacer(Modifier.height(4.dp))
-                        Text(bookmark.title, fontSize = 14.sp,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(BookmarkRules.LABEL + ": " +
-                            DashboardRules.formatTime(bookmark.markedAt),
-                            fontSize = 12.sp, color = Color(0xFF94A3B8))
-                        if (restoredUrl == null) Text(
-                            BookmarkRules.decryptFailedMessage(),
-                            fontSize = 12.sp, color = Color(0xFFF87171))
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { restoredUrl?.let { onContinue(account.id, it) } },
-                                enabled = multiProfile && restoredUrl != null,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Lanjutkan Chat") }
-                            OutlinedButton(onClick = {
-                                scope.launch { dao.deleteBookmark(account.id) }
-                            }) {
-                                Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
-                                Text(" Hapus", color = Color(0xFFF87171))
-                            }
-                        }
-                    }
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Groups, null, tint = Color(0xFFC084FC),
+                    modifier = Modifier.size(20.dp))
+                Text("  Daftar Akun", fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold, color = Color(0xFFF5EFE0))
             }
+            Box(Modifier.size(width = 52.dp, height = 3.dp).background(Gold))
+            if (accounts.isEmpty()) Text(
+                "Belum ada akun. Tambah akun dulu di Dashboard.",
+                fontSize = 12.sp, color = Color(0xFF94A3B8))
         }
         items(accounts, key = { it.id }) { account ->
-            Card(colors = CardDefaults.cardColors(containerColor = Panel),
-                modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF334155))) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PixelCharacterView(account.characterIndex, Modifier.size(56.dp))
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(account.label, fontWeight = FontWeight.Bold)
-                        Text("Buka sesi untuk chat langsung di Muse.ai",
-                            fontSize = 12.sp, color = Color(0xFF94A3B8))
-                    }
-                    OutlinedButton(onClick = { onOpen(account.id) }) { Text("Buka") }
+            val character = PIXEL_CHARACTERS[account.characterIndex
+                .mod(PIXEL_CHARACTERS.size)]
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(Panel)
+                .border(1.dp, character.accent, RoundedCornerShape(14.dp))
+                .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
+                    .background(character.shirt)
+                    .border(2.dp, character.accent, RoundedCornerShape(12.dp))
+                    .padding(3.dp)) {
+                    PixelCharacterView(account.characterIndex, Modifier.fillMaxSize())
                 }
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(account.label + "  •  " + character.name,
+                        fontWeight = FontWeight.Bold, color = character.accent,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (account.id in bookmarkedIds) "Bookmark tersimpan di atas"
+                         else "Belum ada bookmark untuk akun ini",
+                        fontSize = 12.sp, color = Color(0xFF94A3B8))
+                }
+                OutlinedButton(onClick = { onOpen(account.id) }) { Text("Buka") }
             }
         }
+    }
+}
+
+/** Emblem bookmark pixel untuk empty state Multi Chat (statis, tanpa aset). */
+@Composable
+private fun PixelBookmarkEmblem(modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val u = size.minDimension / 16f
+        fun block(x: Float, y: Float, w: Float, h: Float, color: Color) =
+            drawRect(color, androidx.compose.ui.geometry.Offset(x * u, y * u),
+                androidx.compose.ui.geometry.Size(w * u, h * u))
+        // Bingkai emas + badan ungu + pita bookmark emas, potongan bawah V.
+        block(3f, 1f, 10f, 14f, Gold)
+        block(4f, 2f, 8f, 12f, Color(0xFF4C1D95))
+        block(6f, 3f, 4f, 7f, Gold)
+        block(7f, 8f, 2f, 2f, Color(0xFF4C1D95))
+        block(1f, 4f, 1f, 1f, Color(0xFFC084FC))
+        block(14f, 6f, 1f, 1f, Color(0xFFC084FC))
+        block(2f, 11f, 1f, 1f, Gold)
+        block(13f, 12f, 1f, 1f, Gold)
     }
 }
