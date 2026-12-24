@@ -10,10 +10,15 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "com.multimuse.geckospike"
-        minSdk = 31
+        // Task 012C-fix: Redmi pemilik gagal parse APK minSdk 31.
+        // GeckoView 140 AAR minSdk 21 dan SpikeActivity hanya API
+        // dasar, jadi spike diturunkan ke 26 (Android 8+) agar
+        // terpasang di Redmi Note 9 Pro Android 10/11/12. Modul
+        // utama :app tetap minSdk 31, tidak diubah.
+        minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-spike"
+        versionCode = 2
+        versionName = "0.1.1-spike"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
