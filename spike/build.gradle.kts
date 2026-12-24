@@ -34,7 +34,12 @@ android {
             ndk { abiFilters += "x86_64" }
         }
     }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // Kompres native lib di APK (libxul ~143MB mentah);
+        // tanpa ini APK debug ~186MB.
+        jniLibs { useLegacyPackaging = true }
+    }
 }
 
 dependencies {
