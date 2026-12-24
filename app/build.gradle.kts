@@ -22,6 +22,20 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    buildTypes {
+        release {
+            // Kandidat release (Task 007): shrinking/minification aktif.
+            // Signing key resmi belum tersedia dan TIDAK dimasukkan ke
+            // repository; APK release hasil build ini belum ditandatangani
+            // dan tidak boleh didistribusikan sebelum Lead menyetujui.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 

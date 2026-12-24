@@ -203,7 +203,7 @@ private fun Dashboard(
                                         Modifier.weight(1f)
                                             .border(if (isSelected) 3.dp else 1.dp,
                                                 if (isSelected) Gold else Color(0xFF475569))
-                                            .background(Color(0xCC10141F))
+                                            .background(Color(0x5910141F))
                                             .clickable { onSelect(account.id) }
                                             .semantics {
                                                 contentDescription =
@@ -276,23 +276,6 @@ private fun Dashboard(
                             Text(" Hapus", color = Color(0xFFF87171))
                         }
                     }
-                }
-            }
-        }
-        items(accounts, key = { it.id }) { account ->
-            Card(colors = CardDefaults.cardColors(containerColor = Panel),
-                modifier = Modifier.fillMaxWidth()
-                    .border(if (account.id == selected?.id) 2.dp else 1.dp,
-                        if (account.id == selected?.id) Gold else Color(0xFF334155))
-                    .clickable { onSelect(account.id) }) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PixelCharacterView(account.characterIndex, Modifier.size(56.dp))
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(account.label, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text(DashboardRules.statusLabel(account.lastOpenedAt),
-                            fontSize = 12.sp, color = Color(0xFF94A3B8))
-                    }
-                    OutlinedButton(onClick = { onOpen(account.id) }) { Text("Buka") }
                 }
             }
         }

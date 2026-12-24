@@ -84,40 +84,133 @@ fun PixelCharacterView(characterIndex: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** Backdrop kantor pixel: dinding, jendela, lis emas, lantai papan. */
+/**
+ * Backdrop kantor virtual 16-bit (Task 007): ruangan utuh, bukan kotak-kotak.
+ * Dinding panel + jendela malam berbintang dengan cahaya bulan, jam dinding,
+ * rak buku, lampu gantung bercahaya, tanaman, karpet, lantai papan perspektif.
+ * Semua blok pixel tegas, tanpa blur/gradien halus, statis (hemat baterai).
+ */
 @Composable
 fun PixelOfficeBackdrop(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val u = size.width / 64f
-        drawRect(Color(0xFF1B2340), Offset(0f, 0f), Size(size.width, size.height * 0.5f))
-        drawRect(Color(0xFF3E2F23), Offset(0f, size.height * 0.5f), Size(size.width, size.height * 0.5f))
-        for (i in 0..7) { // jendela + bingkai
-            drawRect(Color(0xFF0F172A), Offset(i * 8 * u + u / 2, 2 * u), Size(6 * u, 8 * u))
-            drawRect(Color(0xFF2A3358), Offset(i * 8 * u + u, 2.5f * u), Size(5 * u, 7 * u))
-            drawRect(Color(0xFFF5C542), Offset(i * 8 * u + 3 * u, 3 * u), Size(u / 2, u / 2))
+        val wallH = size.height * 0.46f
+        // Dinding: panel vertikal dua nada + lis atas/bawah.
+        drawRect(Color(0xFF232C52), Offset(0f, 0f), Size(size.width, wallH))
+        var x = 0f
+        while (x < size.width) {
+            drawRect(Color(0xFF1B2340), Offset(x, 0f), Size(u, wallH)); x += 8 * u
         }
-        drawRect(Color(0xFFF5C542), Offset(0f, size.height * 0.5f - u / 2), Size(size.width, u / 2))
-        var y = size.height * 0.5f + 3 * u // garis papan lantai
+        drawRect(Color(0xFF111827), Offset(0f, 0f), Size(size.width, u))
+        // Jendela besar: langit malam, bintang, bulan, siluet kota, cahaya masuk.
+        for (i in 0..3) {
+            val wx = i * 16 * u + 2 * u
+            drawRect(Color(0xFF6B4A2B), Offset(wx - u / 2, 2 * u), Size(13 * u, 11 * u))
+            drawRect(Color(0xFF0B1226), Offset(wx, 2.5f * u), Size(12 * u, 10 * u))
+            drawRect(Color(0xFF1E3A5F), Offset(wx, 9 * u), Size(12 * u, 3.5f * u))
+            // bintang + bulan sabit blok
+            val stars = listOf(1f to 3.5f, 4f to 5f, 7f to 3.2f, 10f to 6f, 2.5f to 7f, 9f to 4.2f)
+            for ((sx, sy) in stars) drawRect(Color(0xFFFDE68A),
+                Offset(wx + sx * u, sy * u), Size(u / 2, u / 2))
+            drawRect(Color(0xFFF5EFE0), Offset(wx + 9.5f * u, 3 * u), Size(1.6f * u, 1.6f * u))
+            drawRect(Color(0xFF0B1226), Offset(wx + 10.2f * u, 2.8f * u), Size(1.4f * u, 1.4f * u))
+            // siluet gedung + lampu kota
+            drawRect(Color(0xFF0F172A), Offset(wx + u, 8 * u), Size(3 * u, 4.5f * u))
+            drawRect(Color(0xFF0F172A), Offset(wx + 6 * u, 7 * u), Size(4 * u, 5.5f * u))
+            for (j in 0..3) drawRect(Color(0xFFF5C542),
+                Offset(wx + (1.6f + j * 2.4f) * u, (9 + j % 2) * u), Size(u / 2, u / 2))
+            // kusen tengah
+            drawRect(Color(0xFF6B4A2B), Offset(wx + 5.7f * u, 2.5f * u), Size(0.6f * u, 10 * u))
+            drawRect(Color(0xFF6B4A2B), Offset(wx, 7.2f * u), Size(12 * u, 0.6f * u))
+        }
+        // Jam dinding + poster roda Mahoraga di sela jendela atas.
+        drawRect(Color(0xFFF5EFE0), Offset(30.5f * u, 0.6f * u), Size(3 * u, 3 * u))
+        drawRect(Color(0xFF111827), Offset(32 * u, 1.1f * u), Size(u / 3, 1.2f * u))
+        drawRect(Color(0xFF111827), Offset(32 * u, 2.1f * u), Size(1.1f * u, u / 3))
+        // Lampu gantung: kabel, kap, cahaya blok bertingkat (statis).
+        for (i in 0..2) {
+            val lx = (10 + i * 22) * u
+            drawRect(Color(0xFF111827), Offset(lx, 0f), Size(u / 3, 1.6f * u))
+            drawRect(Color(0xFFF5C542), Offset(lx - 1.4f * u, 1.6f * u), Size(3.2f * u, u))
+            drawRect(Color(0xFFFFE9A8), Offset(lx - 0.7f * u, 2.6f * u), Size(1.8f * u, 0.8f * u))
+            drawRect(Color(0x22F5C542), Offset(lx - 3 * u, 3.4f * u), Size(6.4f * u, 5 * u))
+            drawRect(Color(0x18F5C542), Offset(lx - 5 * u, 8.4f * u), Size(10.4f * u, 5 * u))
+        }
+        // Rak buku + tanaman di dinding bawah jendela.
+        drawRect(Color(0xFF6B4A2B), Offset(1 * u, wallH - 4.4f * u), Size(14 * u, u / 2))
+        val bookColors = listOf(0xFFDC2626, 0xFF2563EB, 0xFF22C55E, 0xFFF5C542, 0xFF8B5CF6, 0xFF0EA5E9)
+        bookColors.forEachIndexed { i, c ->
+            drawRect(Color(c), Offset((1.6f + i * 2) * u, wallH - 7.4f * u), Size(1.4f * u, 3 * u))
+        }
+        drawRect(Color(0xFFB45309), Offset(size.width - 6 * u, wallH - 3.4f * u), Size(3.4f * u, 3.4f * u))
+        drawRect(Color(0xFF166534), Offset(size.width - 6.6f * u, wallH - 6.4f * u), Size(4.6f * u, 3.2f * u))
+        drawRect(Color(0xFF22C55E), Offset(size.width - 5.6f * u, wallH - 7.6f * u), Size(2.6f * u, 1.6f * u))
+        // Lis emas pemisah dinding/lantai.
+        drawRect(Color(0xFFF5C542), Offset(0f, wallH - u / 2), Size(size.width, u / 2))
+        drawRect(Color(0xFF8A6238), Offset(0f, wallH), Size(size.width, u / 2))
+        // Lantai papan perspektif: baris makin renggang ke bawah + sambungan.
+        drawRect(Color(0xFF4A3220), Offset(0f, wallH), Size(size.width, size.height - wallH))
+        var y = wallH + 2.4f * u; var gap = 2.6f * u; var row = 0
         while (y < size.height) {
-            drawRect(Color(0xFF2E2118), Offset(0f, y), Size(size.width, u / 3)); y += 4 * u
+            drawRect(Color(0xFF2E2118), Offset(0f, y), Size(size.width, u / 3))
+            var jx = (row % 3) * 10 * u
+            while (jx < size.width) {
+                drawRect(Color(0xFF2E2118), Offset(jx, y - gap + u / 3), Size(u / 3, gap))
+                jx += 16 * u
+            }
+            y += gap; gap *= 1.18f; row++
+        }
+        // Karpet tengah ruangan: tepi emas, pola blok.
+        val rugY = size.height * 0.78f
+        drawRect(Color(0xFF7F1D3A), Offset(6 * u, rugY), Size(size.width - 12 * u, size.height - rugY - u))
+        drawRect(Color(0xFFF5C542), Offset(6 * u, rugY), Size(size.width - 12 * u, u / 3))
+        drawRect(Color(0xFFF5C542), Offset(6 * u, size.height - u - u / 3),
+            Size(size.width - 12 * u, u / 3))
+        var rx = 10 * u
+        while (rx < size.width - 10 * u) {
+            drawRect(Color(0xFF9D2C4E), Offset(rx, rugY + 2 * u), Size(2 * u, 2 * u)); rx += 6 * u
         }
     }
 }
 
-/** Satu meja kantor: karakter chibi akun ini + monitor + meja kayu pixel. */
+/**
+ * Satu meja kantor (Task 007): karakter chibi akun ini duduk di kursi,
+ * monitor berlayar kode, keyboard, mug, tanaman kecil, bayangan lantai.
+ * Karakter dibedakan palet + aksesori kepala per akun.
+ */
 @Composable
 fun PixelDesk(characterIndex: Int, modifier: Modifier = Modifier) {
     val c = PIXEL_CHARACTERS[characterIndex.mod(PIXEL_CHARACTERS.size)]
     Canvas(modifier) {
         val u = size.width / 24f
-        drawPixelCharacter(c, Offset(4 * u, 1 * u), u) // karakter di belakang meja
-        drawRect(Color(0xFF111827), Offset(14 * u, 10 * u), Size(7 * u, 5 * u)) // monitor
-        drawRect(Color(0xFF38BDF8), Offset(14.7f * u, 10.7f * u), Size(5.6f * u, 3.6f * u))
-        drawRect(Color(0xFF0EA5E9), Offset(15.4f * u, 11.4f * u), Size(2 * u, u / 2))
-        drawRect(Color(0xFF6B4A2B), Offset(1 * u, 16 * u), Size(22 * u, 2.4f * u)) // meja
-        drawRect(Color(0xFF8A6238), Offset(1 * u, 16 * u), Size(22 * u, u / 2))
-        drawRect(Color(0xFF4A3220), Offset(2 * u, 18.4f * u), Size(2 * u, 3 * u))
-        drawRect(Color(0xFF4A3220), Offset(20 * u, 18.4f * u), Size(2 * u, 3 * u))
-        drawRect(Color(0xFFF5C542), Offset(9 * u, 14.6f * u), Size(4 * u, 1.2f * u)) // keyboard emas
+        // Bayangan lantai + kursi di belakang karakter.
+        drawRect(Color(0x55000000), Offset(2 * u, 21.4f * u), Size(20 * u, 1.4f * u))
+        drawRect(Color(0xFF334155), Offset(5 * u, 6 * u), Size(8 * u, 10 * u))
+        drawRect(Color(0xFF475569), Offset(5.7f * u, 6.7f * u), Size(6.6f * u, 8.6f * u))
+        drawPixelCharacter(c, Offset(1.5f * u, 0.5f * u), u * 0.95f)
+        // Monitor: bezel, layar editor, baris kode warna, dudukan.
+        drawRect(Color(0xFF0B0F1A), Offset(13.4f * u, 7.6f * u), Size(8.6f * u, 6.4f * u))
+        drawRect(Color(0xFF12314F), Offset(14.1f * u, 8.3f * u), Size(7.2f * u, 5 * u))
+        val codeColors = listOf(0xFF38BDF8, 0xFFF5C542, 0xFF4ADE80, 0xFFC084FC, 0xFF38BDF8)
+        codeColors.forEachIndexed { i, col ->
+            drawRect(Color(col), Offset((14.7f + (i % 2) * 1.2f) * u, (8.9f + i * 0.85f) * u),
+                Size((4.6f - (i % 3)) * u, 0.42f * u))
+        }
+        drawRect(Color(0xFF1F2937), Offset(17 * u, 14 * u), Size(1.4f * u, 1.6f * u))
+        drawRect(Color(0xFF1F2937), Offset(15.4f * u, 15.6f * u), Size(4.6f * u, 0.6f * u))
+        // Meja kayu: permukaan terang, tepi, laci + gagang, kaki.
+        drawRect(Color(0xFF8A6238), Offset(0.6f * u, 16.2f * u), Size(22.8f * u, 1.1f * u))
+        drawRect(Color(0xFF6B4A2B), Offset(0.6f * u, 17.3f * u), Size(22.8f * u, 1.6f * u))
+        drawRect(Color(0xFF54381F), Offset(18.6f * u, 17.6f * u), Size(4 * u, 1.1f * u))
+        drawRect(Color(0xFFF5C542), Offset(20.2f * u, 18f * u), Size(0.8f * u, 0.4f * u))
+        drawRect(Color(0xFF4A3220), Offset(1.6f * u, 18.9f * u), Size(1.8f * u, 2.8f * u))
+        drawRect(Color(0xFF4A3220), Offset(20.6f * u, 18.9f * u), Size(1.8f * u, 2.8f * u))
+        // Keyboard emas + mug + tanaman kecil di meja.
+        drawRect(Color(0xFFF5C542), Offset(8.4f * u, 15.2f * u), Size(5.4f * u, 1.1f * u))
+        drawRect(Color(0xFFB45309), Offset(9 * u, 15.5f * u), Size(4.2f * u, 0.35f * u))
+        drawRect(Color(0xFFDC2626), Offset(3 * u, 14.6f * u), Size(1.7f * u, 1.7f * u))
+        drawRect(Color(0xFFF5EFE0), Offset(3.3f * u, 14.9f * u), Size(1.1f * u, 0.5f * u))
+        drawRect(Color(0xFFB45309), Offset(21.2f * u, 15 * u), Size(1.6f * u, 1.3f * u))
+        drawRect(Color(0xFF22C55E), Offset(21.1f * u, 13.7f * u), Size(1.8f * u, 1.4f * u))
     }
 }
