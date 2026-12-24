@@ -213,6 +213,24 @@ class BookmarkUrlHardeningTest {
         rejected("https://muse.ai@evil.com/chat/abc")
     }
 
+    @Test fun markerLoginAuthDiSegmenManaPunDitolak() {
+        // Task 006H Revision 2: bukan hanya segmen pertama.
+        rejected("https://muse.ai/foo/login")
+        rejected("https://muse.ai/chat/auth")
+        rejected("https://muse.ai/account/oauth/callback")
+        rejected("https://muse.ai/chat/%6cogin")
+        rejected("https://muse.ai/foo/signin")
+        rejected("https://muse.ai/foo/sign-in")
+        rejected("https://muse.ai/foo/%61uth")
+        rejected("https://muse.ai/foo/oauth")
+        rejected("https://muse.ai/chat/login-callback")
+        // URL chat biasa tetap diterima.
+        assertEquals("https://muse.ai/chat/abc",
+            BookmarkRules.sanitizedUrl("https://muse.ai/chat/abc"))
+        assertEquals("https://muse.ai/chat/author",
+            BookmarkRules.sanitizedUrl("https://muse.ai/chat/author"))
+    }
+
     @Test fun pathDinormalisasiQueryFragmentDibuang() {
         assertEquals("https://muse.ai/chat/abc",
             BookmarkRules.sanitizedUrl("https://muse.ai/chat/./abc?id=x#y"))

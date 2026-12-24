@@ -336,14 +336,19 @@ object BookmarkRules {
         if (uri.port != -1 && uri.port != 443) return null
         val rawPath = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
         val path = normalizedPath(rawPath) ?: return null
-        val first = path.removePrefix("/").substringBefore('/')
-            .lowercase().trimEnd('.', '~')
+        // Periksa SELURUH segmen ternormalisasi (Task 006H Revision 2):
+        // marker login/auth di segmen mana pun ditolak, mis. /foo/login,
+        // /chat/auth, /account/oauth/callback, /chat/%6cogin (sudah
+        // ternormalisasi jadi /chat/login sebelum sampai sini).
         val loginMarkers = listOf("login", "signin", "sign-in", "auth", "oauth")
-        if (loginMarkers.any {
-                first == it || first.startsWith("$it-") || first.startsWith("${it}_")
-            }) {
-            return null
+        val hasLoginMarker = path.split('/').any { rawSegment ->
+            val segment = rawSegment.lowercase().trimEnd('.', '~')
+            loginMarkers.any {
+                segment == it || segment.startsWith("$it-") ||
+                    segment.startsWith("${it}_")
+            }
         }
+        if (hasLoginMarker) return null
         return "https://$host$path"
     }
 
