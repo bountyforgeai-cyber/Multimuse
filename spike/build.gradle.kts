@@ -17,8 +17,8 @@ android {
         // utama :app tetap minSdk 31, tidak diubah.
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1-spike"
+        versionCode = 3
+        versionName = "0.1.2-spike"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

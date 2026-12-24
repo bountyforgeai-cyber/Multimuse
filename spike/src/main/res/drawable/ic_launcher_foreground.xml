@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- bubble chat ungu -->
+    <path android:fillColor="#7C3AED" android:pathData="M32,16h44v22h-30l-8,8v-8h-6z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M40,25h6v5h-6zM51,25h6v5h-6zM62,25h6v5h-6z"/>
+    <!-- tiga karakter pixel -->
+    <path android:fillColor="#F2F2F2" android:pathData="M18,50h18v9h-18z"/>
+    <path android:fillColor="#F97316" android:pathData="M45,50h18v9h-18z"/>
+    <path android:fillColor="#2563EB" android:pathData="M72,50h18v9h-18z"/>
+    <path android:fillColor="#F0C8A0" android:pathData="M18,59h18v13h-18zM45,59h18v13h-18zM72,59h18v13h-18z"/>
+    <path android:fillColor="#DC2626" android:pathData="M22,63h4v4h-4zM28,63h4v4h-4zM49,63h4v4h-4zM55,63h4v4h-4zM76,63h4v4h-4zM82,63h4v4h-4z"/>
+    <path android:fillColor="#10141F" android:pathData="M18,72h18v18h-18z"/>
+    <path android:fillColor="#16A34A" android:pathData="M45,72h18v18h-18z"/>
+    <path android:fillColor="#991B1B" android:pathData="M72,72h18v18h-18z"/>
+    <path android:fillColor="#F5C542" android:pathData="M23,77h8v4h-8zM50,77h8v4h-8zM77,77h8v4h-8z"/>
+</vector>
