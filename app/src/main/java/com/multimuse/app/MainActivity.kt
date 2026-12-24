@@ -26,12 +26,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -176,105 +178,143 @@ private fun Dashboard(
     var renameError by remember { mutableStateOf<String?>(null) }
     val selected = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
 
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Text("MULTI MUSE", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Gold)
-            Text("Kantor virtual akun Muse kamu — ketuk karakter buat pilih akun",
-                color = Color(0xFFCBD5E1))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("MULTI MUSE", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Gold)
+                Text("  kantor virtual akun Muse kamu",
+                    fontSize = 12.sp, color = Color(0xFFCBD5E1), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
             Spacer(Modifier.height(8.dp))
-            // Kantor pixel interaktif: tiap akun satu meja + karakter chibi sendiri.
-            Box(Modifier.fillMaxWidth().border(2.dp, Gold).background(Panel)) {
+            // Rev2: tab akun horizontal (bukan navigasi utama). Satu tab per
+            // akun: avatar karakter + nama, bisa digeser, terpilih berpenanda
+            // emas, tombol Tambah Akun di ujung daftar.
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                accounts.forEach { account ->
+                    val isSelected = account.id == selected?.id
+                    Column(
+                        Modifier.size(width = 76.dp, height = 84.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) Color(0xFF3A2E12) else Panel)
+                            .border(if (isSelected) 2.dp else 1.dp,
+                                if (isSelected) Gold else Color(0xFF334155),
+                                RoundedCornerShape(10.dp))
+                            .clickable { onSelect(account.id) }
+                            .semantics {
+                                contentDescription = "Tab akun ${account.label}, karakter " +
+                                    PIXEL_CHARACTERS[account.characterIndex
+                                        .mod(PIXEL_CHARACTERS.size)].name +
+                                    if (isSelected) ", terpilih" else ""
+                            }
+                            .padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        PixelCharacterView(account.characterIndex, Modifier.size(48.dp))
+                        Text(account.label, fontSize = 11.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) Gold else Color(0xFFF5EFE0))
+                        Box(Modifier.size(width = 36.dp, height = 3.dp)
+                            .background(if (isSelected) Gold else Color.Transparent))
+                    }
+                }
+                Column(
+                    Modifier.size(width = 76.dp, height = 84.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Transparent)
+                        .border(1.dp, Gold, RoundedCornerShape(10.dp))
+                        .clickable { showAdd = true }
+                        .semantics { contentDescription = "Tambah Akun Muse" }
+                        .padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Filled.Add, null, tint = Gold, modifier = Modifier.size(28.dp))
+                    Text("Tambah Akun", fontSize = 10.sp, color = Gold,
+                        textAlign = TextAlign.Center, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            // Rev2: SATU ruangan pixel 16-bit menyatu menampilkan karakter +
+            // meja akun TERPILIH saja (bukan kumpulan kartu/meja semua akun).
+            Box(Modifier.fillMaxWidth().height(300.dp)
+                .border(1.dp, Color(0xFF54381F)).background(Panel)) {
                 PixelOfficeBackdrop(Modifier.matchParentSize())
-                if (accounts.isEmpty()) {
-                    Column(Modifier.fillMaxWidth().padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        PixelDesk(0, Modifier.size(96.dp))
+                if (selected == null) {
+                    Column(Modifier.fillMaxSize().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        PixelDesk(0, Modifier.size(110.dp))
                         Text("Kantor masih kosong. Tambah akun pertama kamu.",
                             color = Color(0xFFF5EFE0), textAlign = TextAlign.Center)
                     }
-                } else BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
-                    val columns = DashboardRules.columnsForWidthDp(maxWidth.value.toInt())
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        accounts.chunked(columns).forEach { rowAccounts ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                rowAccounts.forEach { account ->
-                                    val isSelected = account.id == selected?.id
-                                    Column(
-                                        Modifier.weight(1f)
-                                            .border(if (isSelected) 3.dp else 1.dp,
-                                                if (isSelected) Gold else Color(0xFF475569))
-                                            .background(Color(0x5910141F))
-                                            .clickable { onSelect(account.id) }
-                                            .semantics {
-                                                contentDescription =
-                                                    "Pilih akun ${account.label}, karakter " +
-                                                    PIXEL_CHARACTERS[account.characterIndex
-                                                        .mod(PIXEL_CHARACTERS.size)].name
-                                            }
-                                            .padding(4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        PixelDesk(account.characterIndex,
-                                            Modifier.fillMaxWidth().aspectRatio(1.15f))
-                                        Text(account.label, fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) Gold else Color(0xFFF5EFE0),
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center)
-                                    }
-                                }
-                                repeat(columns - rowAccounts.size) { Spacer(Modifier.weight(1f)) }
-                            }
+                } else {
+                    Column(Modifier.fillMaxSize().padding(top = 58.dp, bottom = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom) {
+                        PixelDesk(selected.characterIndex,
+                            Modifier.width(175.dp).aspectRatio(1.15f))
+                        Spacer(Modifier.height(4.dp))
+                        // Papan nama kayu akun terpilih di lantai depan meja.
+                        Box(Modifier.background(Color(0xFF6B4A2B))
+                            .border(1.dp, Gold)
+                            .padding(horizontal = 14.dp, vertical = 3.dp)) {
+                            Text(selected.label + "  •  " +
+                                PIXEL_CHARACTERS[selected.characterIndex
+                                    .mod(PIXEL_CHARACTERS.size)].name,
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Gold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center)
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Add, null); Text(" Tambah Akun Muse")
-            }
+            Spacer(Modifier.height(6.dp))
             Text(
-                "Login kamu lakukan sendiri di sesi akun. Aplikasi tidak meminta password " +
-                    "dan tidak mengambil cookie.",
-                fontSize = 12.sp, color = Color(0xFF94A3B8)
+                "${accounts.size} akun tersimpan • ketuk tab buat ganti akun • login sendiri " +
+                    "di sesi akun, aplikasi tidak meminta password / mengambil cookie.",
+                fontSize = 11.sp, color = Color(0xFF94A3B8)
             )
-            Text("${accounts.size} akun tersimpan di aplikasi ini",
-                fontSize = 12.sp, color = Color(0xFF94A3B8))
         }
-        // Panel detail akun terpilih: identitas + status dari data lokal nyata saja.
+        // Panel detail ringkas (Rev1): satu baris identitas + satu baris tombol,
+        // tidak mendominasi layar. Status dari data lokal nyata saja.
         if (selected != null) item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel),
-                modifier = Modifier.fillMaxWidth().border(2.dp, Gold)) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PixelCharacterView(selected.characterIndex, Modifier.size(72.dp))
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(selected.label, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text("Karakter: " + PIXEL_CHARACTERS[selected.characterIndex
-                            .mod(PIXEL_CHARACTERS.size)].name, color = Gold, fontSize = 13.sp)
-                        Text(DashboardRules.statusLabel(selected.lastOpenedAt),
-                            fontSize = 12.sp, color = Color(0xFF94A3B8))
-                        Text("Akun dibuat: " + DashboardRules.formatTime(selected.createdAt),
-                            fontSize = 12.sp, color = Color(0xFF94A3B8))
+                modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF334155))) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    PixelCharacterView(selected.characterIndex, Modifier.size(44.dp))
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(selected.label + "  •  " + PIXEL_CHARACTERS[selected.characterIndex
+                            .mod(PIXEL_CHARACTERS.size)].name,
+                            fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(DashboardRules.statusLabel(selected.lastOpenedAt) +
+                            " • dibuat " + DashboardRules.formatTime(selected.createdAt),
+                            fontSize = 11.sp, color = Color(0xFF94A3B8),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                // Dua baris agar tombol tidak terjepit di layar sempit.
-                Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onOpen(selected.id) }, Modifier.fillMaxWidth()) {
-                        Text("Buka Sesi")
+                Row(Modifier.padding(horizontal = 10.dp).padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onOpen(selected.id) }, Modifier.weight(1.2f)) {
+                        Text("Buka Sesi", maxLines = 1)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            pendingRename = selected; renameLabel = selected.label; renameError = null
-                        }, Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Edit, null)
-                            Text(" Ganti Nama")
-                        }
-                        OutlinedButton(onClick = { pendingDelete = selected; deleteError = null },
-                            Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
-                            Text(" Hapus", color = Color(0xFFF87171))
-                        }
+                    OutlinedButton(onClick = {
+                        pendingRename = selected; renameLabel = selected.label; renameError = null
+                    }, Modifier.weight(1f)) {
+                        Icon(Icons.Filled.Edit, null, Modifier.size(16.dp))
+                        Text(" Ganti Nama", maxLines = 1, fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = { pendingDelete = selected; deleteError = null },
+                        Modifier.weight(0.8f)) {
+                        Icon(Icons.Filled.Delete, null, Modifier.size(16.dp),
+                            tint = Color(0xFFF87171))
+                        Text(" Hapus", color = Color(0xFFF87171), maxLines = 1, fontSize = 12.sp)
                     }
                 }
             }
@@ -963,34 +1003,56 @@ private fun MultiChat(
                 val restoredUrl = remember(bookmark.encryptedUrl) {
                     BookmarkCrypto.decryptUrl(bookmark.encryptedUrl)
                 }
-                Card(colors = CardDefaults.cardColors(containerColor = Panel),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, Gold)) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PixelCharacterView(account.characterIndex, Modifier.size(56.dp))
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(account.label, fontWeight = FontWeight.Bold)
-                            Text(bookmark.title, fontSize = 13.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(BookmarkRules.LABEL + ": " +
-                                DashboardRules.formatTime(bookmark.markedAt),
-                                fontSize = 12.sp, color = Color(0xFF94A3B8))
-                            if (restoredUrl == null) Text(
-                                BookmarkRules.decryptFailedMessage(),
-                                fontSize = 12.sp, color = Color(0xFFF87171))
+                // Rev2: bubble visual beridentitas karakter akun pemilik.
+                // Isinya hanya bookmark nyata Task 006H (judul halaman +
+                // waktu ditandai), bukan pesan/cuplikan percakapan palsu.
+                val character = PIXEL_CHARACTERS[account.characterIndex
+                    .mod(PIXEL_CHARACTERS.size)]
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp))
+                            .background(Panel)
+                            .border(2.dp, character.accent, RoundedCornerShape(10.dp))
+                            .padding(3.dp)) {
+                            PixelCharacterView(account.characterIndex, Modifier.fillMaxSize())
                         }
+                        Text(account.label, fontSize = 10.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                            color = character.accent, modifier = Modifier.width(60.dp))
                     }
-                    Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { restoredUrl?.let { onContinue(account.id, it) } },
-                            enabled = multiProfile && restoredUrl != null,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Lanjutkan Chat") }
-                        OutlinedButton(onClick = {
-                            scope.launch { dao.deleteBookmark(account.id) }
-                        }) {
-                            Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
-                            Text(" Hapus", color = Color(0xFFF87171))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(
+                            topStart = 2.dp, topEnd = 14.dp,
+                            bottomEnd = 14.dp, bottomStart = 14.dp))
+                        .background(Panel)
+                        .border(1.dp, character.accent, RoundedCornerShape(
+                            topStart = 2.dp, topEnd = 14.dp,
+                            bottomEnd = 14.dp, bottomStart = 14.dp))
+                        .padding(12.dp)) {
+                        Text(account.label + "  •  " + character.name,
+                            fontWeight = FontWeight.Bold, color = character.accent)
+                        Spacer(Modifier.height(4.dp))
+                        Text(bookmark.title, fontSize = 14.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(BookmarkRules.LABEL + ": " +
+                            DashboardRules.formatTime(bookmark.markedAt),
+                            fontSize = 12.sp, color = Color(0xFF94A3B8))
+                        if (restoredUrl == null) Text(
+                            BookmarkRules.decryptFailedMessage(),
+                            fontSize = 12.sp, color = Color(0xFFF87171))
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { restoredUrl?.let { onContinue(account.id, it) } },
+                                enabled = multiProfile && restoredUrl != null,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Lanjutkan Chat") }
+                            OutlinedButton(onClick = {
+                                scope.launch { dao.deleteBookmark(account.id) }
+                            }) {
+                                Icon(Icons.Filled.Delete, null, tint = Color(0xFFF87171))
+                                Text(" Hapus", color = Color(0xFFF87171))
+                            }
                         }
                     }
                 }
