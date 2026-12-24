@@ -3,11 +3,13 @@ package com.multimuse.geckospike
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -15,42 +17,60 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebRequestError
 
 /**
- * Task 012 — GeckoView technical spike (branch experiment/geckoview-spike).
+ * Task 012B — fix layar hitam GeckoView di Redmi.
  *
- * Membuktikan: satu GeckoRuntime, dua GeckoSession dengan contextId
- * berbeda (satu akun = satu contextId = satu sesi), browser internal
- * terlihat, popup login tampil sebagai overlay dengan contextId yang
- * sama, cookie/storage terisolasi antar-contextId dan persisten.
+ * Penyebab versi 012: sesi dibuka + loadUri SEBELUM GeckoView
+ * terpasang/terlayout, tidak ada onLoadError (gagal muat = layar
+ * kosong gelap tanpa pesan), tidak ada indikator loading, dan
+ * halaman pertama langsung muse.ai (berat/redirect) sehingga
+ * kegagalan apa pun terlihat sebagai layar hitam.
  *
- * Aplikasi tidak membaca/menyimpan cookie, token, atau password.
- * Login dilakukan pemilik sendiri di halaman resmi muse.ai.
+ * Fix: GeckoView MATCH_PARENT di FrameLayout berlatar putih,
+ * sesi dipasang ke view dulu baru open+load setelah layout,
+ * overlay loading sampai first contentful paint / page stop,
+ * overlay error jelas dari onLoadError + tombol coba lagi,
+ * halaman awal HTTPS sederhana (example.com) untuk bukti engine,
+ * tombol Muse.ai terpisah. Log tag "SpikeGecko".
+ *
+ * Satu akun = satu contextId. Aplikasi tidak membaca/menyimpan
+ * cookie, token, atau password.
  */
 class SpikeActivity : Activity() {
 
     companion object {
-        // Satu runtime untuk seluruh proses (rekomendasi Mozilla).
         private var runtime: GeckoRuntime? = null
+        const val TAG = "SpikeGecko"
         const val CONTEXT_A = "multimuse-spike-account-a"
         const val CONTEXT_B = "multimuse-spike-account-b"
+        const val TEST_HTTPS = "https://example.com/"
         const val HOME = "https://muse.ai/"
     }
 
     private lateinit var geckoView: GeckoView
     private lateinit var status: TextView
+    private lateinit var loadingOverlay: LinearLayout
+    private lateinit var loadingText: TextView
+    private lateinit var errorOverlay: LinearLayout
+    private lateinit var errorText: TextView
     private lateinit var btnA: Button
     private lateinit var btnB: Button
     private var popupOverlay: FrameLayout? = null
     private var popupSession: GeckoSession? = null
 
     private val sessions = mutableMapOf<String, GeckoSession>()
+    private val opened = mutableSetOf<String>()
     private var activeContext: String = CONTEXT_A
     private var currentUrl: String = ""
+    private var lastRequestedUrl: String = TEST_HTTPS
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Log.i(TAG, "onCreate: init runtime")
         if (runtime == null) runtime = GeckoRuntime.create(this)
+        Log.i(TAG, "runtime siap")
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -66,40 +86,39 @@ class SpikeActivity : Activity() {
             text = "Akun B"
             setOnClickListener { switchTo(CONTEXT_B) }
         }
+        val btnTest = Button(this).apply {
+            text = "Tes HTTPS"
+            setOnClickListener { load(TEST_HTTPS) }
+        }
         val btnHome = Button(this).apply {
             text = "Muse.ai"
-            setOnClickListener { activeSession().loadUri(HOME) }
-        }
-        val btnBack = Button(this).apply {
-            text = "Kembali"
-            setOnClickListener { activeSession().goBack() }
+            setOnClickListener { load(HOME) }
         }
         val btnReload = Button(this).apply {
             text = "Muat Ulang"
             setOnClickListener { activeSession().reload() }
         }
-        bar.addView(btnA); bar.addView(btnB); bar.addView(btnHome)
-        bar.addView(btnBack); bar.addView(btnReload)
+        bar.addView(btnA); bar.addView(btnB); bar.addView(btnTest)
+        bar.addView(btnHome); bar.addView(btnReload)
         root.addView(bar)
 
-        // Alat bukti isolasi cookie (bukan bagian produk): set cookie
-        // uji di httpbin pada context aktif, lalu cek isinya. Cookie
-        // akun lain tidak boleh terlihat.
         val testBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val btnSet = Button(this).apply {
             text = "Set Cookie Uji"
             setOnClickListener {
                 val label = if (activeContext == CONTEXT_A) "A" else "B"
-                activeSession().loadUri(
-                    "https://httpbin.org/cookies/set?multimuse_spike=$label"
-                )
+                load("https://httpbin.org/cookies/set?multimuse_spike=$label")
             }
         }
         val btnCheck = Button(this).apply {
             text = "Cek Cookie"
-            setOnClickListener { activeSession().loadUri("https://httpbin.org/cookies") }
+            setOnClickListener { load("https://httpbin.org/cookies") }
         }
-        testBar.addView(btnSet); testBar.addView(btnCheck)
+        val btnBack = Button(this).apply {
+            text = "Kembali"
+            setOnClickListener { activeSession().goBack() }
+        }
+        testBar.addView(btnSet); testBar.addView(btnCheck); testBar.addView(btnBack)
         root.addView(testBar)
 
         status = TextView(this).apply {
@@ -109,16 +128,80 @@ class SpikeActivity : Activity() {
         }
         root.addView(status)
 
+        val browserBox = FrameLayout(this).apply {
+            setBackgroundColor(Color.WHITE)
+        }
         geckoView = GeckoView(this)
-        root.addView(
+        browserBox.addView(
             geckoView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        loadingText = TextView(this).apply {
+            text = "Memuat…"
+            setTextColor(Color.rgb(11, 16, 38))
+            textSize = 16f
+            gravity = Gravity.CENTER
+        }
+        loadingOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.argb(230, 255, 255, 255))
+            addView(ProgressBar(this@SpikeActivity))
+            addView(loadingText)
+        }
+        browserBox.addView(
+            loadingOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        errorText = TextView(this).apply {
+            setTextColor(Color.rgb(183, 28, 28))
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(32, 16, 32, 16)
+        }
+        errorOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.WHITE)
+            visibility = View.GONE
+            addView(errorText)
+            addView(Button(this@SpikeActivity).apply {
+                text = "Coba Lagi"
+                setOnClickListener { load(lastRequestedUrl) }
+            })
+            addView(Button(this@SpikeActivity).apply {
+                text = "Tes HTTPS Sederhana"
+                setOnClickListener { load(TEST_HTTPS) }
+            })
+        }
+        browserBox.addView(
+            errorOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        root.addView(
+            browserBox,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             )
         )
         setContentView(root)
 
-        switchTo(CONTEXT_A)
+        geckoView.post {
+            Log.i(TAG, "geckoView layout ${geckoView.width}x${geckoView.height}")
+            switchTo(CONTEXT_A)
+        }
     }
 
     private fun activeSession(): GeckoSession = sessionFor(activeContext)
@@ -129,8 +212,6 @@ class SpikeActivity : Activity() {
                 navigationDelegate = NavDelegate(contextId)
                 progressDelegate = ProgressDelegate(contextId)
                 contentDelegate = ContentDelegate(contextId)
-                open(runtime!!)
-                loadUri(HOME)
             }
         }
 
@@ -140,6 +221,7 @@ class SpikeActivity : Activity() {
         if (geckoView.session !== session) {
             geckoView.releaseSession()
             geckoView.setSession(session)
+            Log.i(TAG, "setSession contextId=$contextId")
         }
         btnA.setBackgroundColor(
             if (contextId == CONTEXT_A) Color.rgb(255, 193, 7) else Color.TRANSPARENT
@@ -147,7 +229,38 @@ class SpikeActivity : Activity() {
         btnB.setBackgroundColor(
             if (contextId == CONTEXT_B) Color.rgb(255, 193, 7) else Color.TRANSPARENT
         )
-        updateStatus("aktif")
+        if (contextId !in opened) {
+            opened += contextId
+            session.open(runtime!!)
+            Log.i(TAG, "session.open contextId=$contextId, load $TEST_HTTPS")
+            load(TEST_HTTPS)
+        } else {
+            updateStatus("aktif (sesi tersimpan)")
+        }
+    }
+
+    private fun load(url: String) {
+        lastRequestedUrl = url
+        errorOverlay.visibility = View.GONE
+        showLoading("Memuat $url …")
+        Log.i(TAG, "loadUri contextId=$activeContext url=$url")
+        activeSession().loadUri(url)
+    }
+
+    private fun showLoading(note: String) {
+        loadingText.text = note
+        loadingOverlay.visibility = View.VISIBLE
+    }
+
+    private fun hideLoading() {
+        loadingOverlay.visibility = View.GONE
+    }
+
+    private fun showError(message: String) {
+        hideLoading()
+        errorText.text = message
+        errorOverlay.visibility = View.VISIBLE
+        Log.e(TAG, "ERROR: $message")
     }
 
     private fun updateStatus(note: String) {
@@ -155,22 +268,16 @@ class SpikeActivity : Activity() {
         status.text = "Akun $label • contextId=$activeContext • $note\n$currentUrl"
     }
 
-    /** Popup (window.open / target=_blank) tampil sebagai overlay
-     *  dengan contextId akun yang sama — tidak pernah sesi bersama. */
     private fun showPopup(contextId: String): GeckoSession {
         closePopup()
         val popup = GeckoSession(GeckoSessionSettings.Builder().contextId(contextId).build()).apply {
             navigationDelegate = NavDelegate(contextId)
             progressDelegate = ProgressDelegate(contextId)
             contentDelegate = ContentDelegate(contextId)
-            open(runtime!!)
         }
         popupSession = popup
-        val overlay = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(11, 16, 38))
-        }
+        val overlay = FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
         val popupView = GeckoView(this)
-        popupView.setSession(popup)
         overlay.addView(
             popupView,
             FrameLayout.LayoutParams(
@@ -198,6 +305,11 @@ class SpikeActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
+        popupView.post {
+            popupView.setSession(popup)
+            popup.open(runtime!!)
+            Log.i(TAG, "popup open contextId=$contextId")
+        }
         updateStatus("popup dibuka (contextId sama)")
         return popup
     }
@@ -226,6 +338,7 @@ class SpikeActivity : Activity() {
             perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
             hasUserGesture: Boolean
         ) {
+            Log.i(TAG, "onLocationChange contextId=$contextId url=$url")
             if (contextId == activeContext && url != null) {
                 currentUrl = url
                 updateStatus("dimuat")
@@ -236,8 +349,7 @@ class SpikeActivity : Activity() {
             session: GeckoSession,
             uri: String
         ): GeckoResult<GeckoSession> {
-            // Popup login Meta/FB/IG: sesi baru, contextId akun sama,
-            // ditampilkan sebagai overlay yang terlihat & bisa dipakai.
+            Log.i(TAG, "onNewSession popup contextId=$contextId uri=$uri")
             return GeckoResult.fromValue(showPopup(contextId))
         }
 
@@ -246,23 +358,68 @@ class SpikeActivity : Activity() {
             request: GeckoSession.NavigationDelegate.LoadRequest
         ): GeckoResult<AllowOrDeny> =
             GeckoResult.fromValue(AllowOrDeny.ALLOW)
+
+        override fun onLoadError(
+            session: GeckoSession,
+            uri: String?,
+            error: WebRequestError
+        ): GeckoResult<String>? {
+            Log.e(
+                TAG,
+                "onLoadError contextId=$contextId uri=$uri " +
+                    "category=${error.category} code=${error.code}"
+            )
+            if (contextId == activeContext) {
+                runOnUiThread {
+                    showError(
+                        "Gagal memuat halaman.\n$uri\n" +
+                            "Kategori error: ${error.category}, kode: ${error.code}\n" +
+                            "Periksa koneksi/VPN, lalu Coba Lagi."
+                    )
+                    updateStatus("gagal dimuat (lihat pesan error)")
+                }
+            }
+            return null
+        }
     }
 
     inner class ProgressDelegate(private val contextId: String) :
         GeckoSession.ProgressDelegate {
         override fun onPageStart(session: GeckoSession, url: String) {
-            if (contextId == activeContext) updateStatus("memuat…")
+            Log.i(TAG, "onPageStart contextId=$contextId url=$url")
+            if (contextId == activeContext) {
+                showLoading("Memuat $url …")
+                updateStatus("memuat…")
+            }
+        }
+
+        override fun onProgressChange(session: GeckoSession, progress: Int) {
+            if (contextId == activeContext && loadingOverlay.visibility == View.VISIBLE) {
+                loadingText.text = "Memuat… $progress%"
+            }
         }
 
         override fun onPageStop(session: GeckoSession, success: Boolean) {
+            Log.i(TAG, "onPageStop contextId=$contextId success=$success")
             if (contextId == activeContext) {
-                updateStatus(if (success) "selesai dimuat" else "gagal dimuat")
+                if (success) {
+                    hideLoading()
+                    updateStatus("selesai dimuat")
+                } else if (errorOverlay.visibility != View.VISIBLE) {
+                    showError("Halaman gagal dimuat.\n$lastRequestedUrl\nCoba lagi atau tes HTTPS sederhana.")
+                    updateStatus("gagal dimuat")
+                }
             }
         }
     }
 
     inner class ContentDelegate(private val contextId: String) :
         GeckoSession.ContentDelegate {
+        override fun onFirstContentfulPaint(session: GeckoSession) {
+            Log.i(TAG, "onFirstContentfulPaint contextId=$contextId")
+            if (contextId == activeContext) hideLoading()
+        }
+
         override fun onTitleChange(session: GeckoSession, title: String?) {
             if (contextId == activeContext && !title.isNullOrBlank()) {
                 updateStatus("judul: $title")
@@ -274,7 +431,19 @@ class SpikeActivity : Activity() {
         }
 
         override fun onCrash(session: GeckoSession) {
-            if (contextId == activeContext) updateStatus("sesi crash")
+            Log.e(TAG, "onCrash contextId=$contextId")
+            if (contextId == activeContext) {
+                showError("Sesi browser crash. Tekan Coba Lagi.")
+                updateStatus("sesi crash")
+            }
+        }
+
+        override fun onKill(session: GeckoSession) {
+            Log.e(TAG, "onKill contextId=$contextId")
+            if (contextId == activeContext) {
+                showError("Sesi browser dihentikan sistem (memori). Tekan Coba Lagi.")
+                updateStatus("sesi dihentikan sistem")
+            }
         }
     }
 }
